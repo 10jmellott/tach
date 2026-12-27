@@ -43,17 +43,34 @@ jobs:
           fi
 
           git fetch --no-tags origin "$BASE_REF"
-          changed="$(git diff --name-only --diff-filter=d "origin/${BASE_REF}...HEAD")"
+
+          tmpdiff="$(mktemp)"
+          trap 'rm -f "$tmpdiff"' EXIT
+          git diff -z --name-only --diff-filter=d "origin/${BASE_REF}...HEAD" > "$tmpdiff"
 
           artifact_pattern='^(node_modules/|dist/|src-tauri/target/)|\.db[^/]*$'
-          disallowed="$(grep -E "$artifact_pattern" <<< "$changed" || true)"
-          if [ -n "$disallowed" ]; then
+          disallowed=()
+          pkg_changed=0
+          lock_changed=0
+
+          while IFS= read -r -d '' file; do
+            if [[ "$file" =~ $artifact_pattern ]]; then
+              disallowed+=("$file")
+            fi
+            if [ "$file" = "package.json" ]; then
+              pkg_changed=1
+            elif [ "$file" = "pnpm-lock.yaml" ]; then
+              lock_changed=1
+            fi
+          done < "$tmpdiff"
+
+          if [ "${#disallowed[@]}" -gt 0 ]; then
             echo "::error::Disallowed build or database artifacts detected in PR diff:"
-            printf '%s\n' "$disallowed"
+            printf '%s\n' "${disallowed[@]}"
             exit 1
           fi
 
-          if grep -qx 'package.json' <<< "$changed" && ! grep -qx 'pnpm-lock.yaml' <<< "$changed"; then
+          if [ "$pkg_changed" -eq 1 ] && [ "$lock_changed" -eq 0 ]; then
             echo "::warning::package.json changed without updating pnpm-lock.yaml."
           fi
 
