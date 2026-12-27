@@ -9,7 +9,8 @@ use crate::llm::check_llm_endpoint;
 use crate::models::{
     AppSettings, ComparisonReport, CreateProfileInput, DbDiagnostics, ElevationStatus,
     EndpointHealth, ExportFormat, GamingCapture, HardwareCatalog, HardwareProfile,
-    OrchestratorState, PreswapStep, RunDetail, RunListItem, SuitePreset, TelemetrySample,
+    OrchestratorState, PreswapStep, RelaunchResult, RunDetail, RunListItem, SuitePreset,
+    TelemetrySample,
 };
 use crate::network::validate_local_endpoint;
 use crate::orchestrator::{start_benchmark_run, Orchestrator};
@@ -32,9 +33,8 @@ pub fn get_elevation_status() -> ElevationStatus {
 pub fn request_admin_relaunch(
     app: AppHandle,
     state: State<'_, AppState>,
-) -> Result<(), String> {
+) -> Result<RelaunchResult, String> {
     let orchestrator = state.orchestrator.clone();
-    let data_dir = state.db.db_path.parent().map(std::path::Path::to_path_buf);
     relaunch_and_exit_with(
         relaunch_guard(),
         move || {
@@ -44,7 +44,7 @@ pub fn request_admin_relaunch(
                 Ok(())
             }
         },
-        move || relaunch_as_admin(data_dir.as_deref()),
+        relaunch_as_admin,
         move || {
             let handle = app.clone();
             std::thread::spawn(move || {

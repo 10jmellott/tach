@@ -12,12 +12,22 @@ async function relaunchElevated() {
   if (busy.value) return
   busy.value = true
   try {
-    await bridge.requestAdminRelaunch()
-    toast.push({
-      title: 'Relaunching as Administrator',
-      description: 'Elevated instance started. Closing this window…',
-      variant: 'info',
-    })
+    const result = await bridge.requestAdminRelaunch()
+    if (result.exiting) {
+      toast.push({
+        title: 'Relaunching as Administrator',
+        description: result.message,
+        variant: 'info',
+      })
+    } else {
+      busy.value = false
+      store.uacModalOpen = false
+      toast.push({
+        title: 'Elevated instance started',
+        description: result.message,
+        variant: 'info',
+      })
+    }
   } catch (err) {
     busy.value = false
     toast.push({

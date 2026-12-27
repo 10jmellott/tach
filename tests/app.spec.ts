@@ -202,11 +202,18 @@ describe('Tach UI & Design System Contracts', () => {
     }
   })
 
-  it('recovers UAC relaunch button on failure and stays busy without duplicate invokes on success', async () => {
+  it('handles UAC relaunch rejection, cross-account keep-open, and same-account exit lock', async () => {
     const spy = vi
       .spyOn(bridge, 'requestAdminRelaunch')
       .mockRejectedValueOnce(new Error('UAC declined'))
-      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce({
+        exiting: false,
+        message: 'Keeping this window open.',
+      })
+      .mockResolvedValueOnce({
+        exiting: true,
+        message: 'Closing this window…',
+      })
 
     mount(App, { attachTo: document.body })
     await flushPromises()
@@ -219,24 +226,37 @@ describe('Tach UI & Design System Contracts', () => {
         b.textContent?.includes('Relaunch as Administrator')
       )
 
-    const btn = findRelaunchBtn()
+    let btn = findRelaunchBtn()
     expect(btn, 'Missing Relaunch as Administrator button').toBeTruthy()
     expect(btn!.disabled).toBe(false)
 
-    // First click rejects -> button recovers so user can retry
+    // 1. Rejection -> button recovers so user can retry
     btn!.click()
     await flushPromises()
     expect(spy).toHaveBeenCalledTimes(1)
     expect(btn!.disabled).toBe(false)
+    expect(useBenchStore().uacModalOpen).toBe(true)
 
-    // Second click resolves -> button stays busy/disabled while old exe exits; third click ignored
+    // 2. Cross-account keep-open -> button recovers and modal closes
     btn!.click()
     await flushPromises()
     expect(spy).toHaveBeenCalledTimes(2)
+    expect(useBenchStore().uacModalOpen).toBe(false)
+
+    // Re-open modal and verify 3. Same-account exiting -> stays busy/disabled and ignores duplicate click
+    useBenchStore().uacModalOpen = true
+    await flushPromises()
+    btn = findRelaunchBtn()
+    expect(btn, 'Missing Relaunch as Administrator button after reopening').toBeTruthy()
+    expect(btn!.disabled).toBe(false)
+
+    btn!.click()
+    await flushPromises()
+    expect(spy).toHaveBeenCalledTimes(3)
     expect(btn!.disabled).toBe(true)
 
     btn!.click()
     await flushPromises()
-    expect(spy).toHaveBeenCalledTimes(2)
+    expect(spy).toHaveBeenCalledTimes(3)
   })
 })

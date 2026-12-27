@@ -24,31 +24,17 @@ use tauri::Manager;
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            let default_data_dir = app
+            let data_dir = app
                 .path()
                 .app_data_dir()
                 .unwrap_or_else(|_| std::env::current_dir().unwrap_or_default().join(".gpu-bench-data"));
+            let db_path = data_dir.join("benchmark_studio.db");
+            let artifacts_dir = data_dir.join("artifacts");
 
-            let open_workspace = |dir: &std::path::Path| {
-                Database::open(dir.join("benchmark_studio.db"), dir.join("artifacts"))
-            };
-
-            let db = match elevation::resolve_data_dir_override(std::env::args_os()) {
-                Some(override_dir) => match open_workspace(&override_dir) {
-                    Ok(db) => db,
-                    Err(err) => {
-                        eprintln!(
-                            "Failed to open --data-dir override ({}): {err}; falling back to default workspace.",
-                            override_dir.display()
-                        );
-                        open_workspace(&default_data_dir)
-                            .expect("failed to initialize Tach SQLite database")
-                    }
-                },
-                None => open_workspace(&default_data_dir)
+            let db = Arc::new(
+                Database::open(db_path, artifacts_dir)
                     .expect("failed to initialize Tach SQLite database"),
-            };
-            let db = Arc::new(db);
+            );
             let abort_flag = Arc::new(AtomicBool::new(false));
             let telemetry = Arc::new(TelemetryShared::new());
             let orchestrator = Arc::new(Orchestrator::new(abort_flag.clone()));
