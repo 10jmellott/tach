@@ -1,6 +1,8 @@
 use crate::comfyui::check_comfyui_endpoint;
 use crate::db::Database;
-use crate::elevation::{check_elevation, relaunch_as_admin};
+use crate::elevation::{
+    check_elevation, relaunch_and_exit_with, relaunch_as_admin, relaunch_guard,
+};
 use crate::exporter::export_comparison;
 use crate::gaming::{import_gaming_capture, ImportGamingRequest};
 use crate::llm::check_llm_endpoint;
@@ -27,8 +29,19 @@ pub fn get_elevation_status() -> ElevationStatus {
 }
 
 #[tauri::command]
-pub fn request_admin_relaunch() -> Result<(), String> {
-    relaunch_as_admin()
+pub fn request_admin_relaunch(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let orchestrator = state.orchestrator.clone();
+    relaunch_and_exit_with(relaunch_guard(), relaunch_as_admin, move || {
+        orchestrator.request_abort();
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            handle.exit(0);
+        });
+    })
 }
 
 #[tauri::command]

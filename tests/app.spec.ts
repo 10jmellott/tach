@@ -1,10 +1,11 @@
-import { describe, expect, it, beforeEach, afterEach } from 'vitest'
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
 import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import App from '@/App.vue'
 import ImageDiffSlider from '@/components/ImageDiffSlider.vue'
 import { setActiveView, useBenchStore } from '@/composables/useBenchStore'
+import { bridge } from '@/services/tauriBridge'
 
 enableAutoUnmount(afterEach)
 
@@ -27,6 +28,11 @@ describe('Tach UI & Design System Contracts', () => {
     window.localStorage.clear()
     setActiveView('dashboard')
     useBenchStore().catalogTab = 'builder'
+    useBenchStore().uacModalOpen = false
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
   })
 
   it('mounts Tach AppShell, renders active-card Overview, and switches across all 7 views with Tach titles', async () => {
@@ -194,5 +200,43 @@ describe('Tach UI & Design System Contracts', () => {
       expect(hexMatches, `Raw hex color found in ${file}: ${hexMatches?.join(', ')}`).toBeNull()
       expect(externalFontRegex.test(content), `External CDN URL found in ${file}`).toBe(false)
     }
+  })
+
+  it('recovers UAC relaunch button on failure and stays busy without duplicate invokes on success', async () => {
+    const spy = vi
+      .spyOn(bridge, 'requestAdminRelaunch')
+      .mockRejectedValueOnce(new Error('UAC declined'))
+      .mockResolvedValueOnce(undefined)
+
+    mount(App, { attachTo: document.body })
+    await flushPromises()
+
+    useBenchStore().uacModalOpen = true
+    await flushPromises()
+
+    const findRelaunchBtn = () =>
+      Array.from(document.body.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('Relaunch as Administrator')
+      )
+
+    const btn = findRelaunchBtn()
+    expect(btn, 'Missing Relaunch as Administrator button').toBeTruthy()
+    expect(btn!.disabled).toBe(false)
+
+    // First click rejects -> button recovers so user can retry
+    btn!.click()
+    await flushPromises()
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(btn!.disabled).toBe(false)
+
+    // Second click resolves -> button stays busy/disabled while old exe exits; third click ignored
+    btn!.click()
+    await flushPromises()
+    expect(spy).toHaveBeenCalledTimes(2)
+    expect(btn!.disabled).toBe(true)
+
+    btn!.click()
+    await flushPromises()
+    expect(spy).toHaveBeenCalledTimes(2)
   })
 })

@@ -1,4 +1,40 @@
 use crate::models::ElevationStatus;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static RELAUNCHING: AtomicBool = AtomicBool::new(false);
+
+/// Returns the process-wide guard preventing duplicate elevated relaunches while exiting.
+pub fn relaunch_guard() -> &'static AtomicBool {
+    &RELAUNCHING
+}
+
+/// Coordinates launching an elevated instance and exiting the current process once launch succeeds.
+///
+/// If a relaunch is already in progress, this returns `Ok(())` without launching or exiting again.
+/// If `launch` fails, the guard is reset and `exit` is not called so the user can retry.
+pub fn relaunch_and_exit_with<L, E>(relaunching: &AtomicBool, launch: L, exit: E) -> Result<(), String>
+where
+    L: FnOnce() -> Result<(), String>,
+    E: FnOnce(),
+{
+    if relaunching
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Ok(());
+    }
+
+    match launch() {
+        Ok(()) => {
+            exit();
+            Ok(())
+        }
+        Err(err) => {
+            relaunching.store(false, Ordering::SeqCst);
+            Err(err)
+        }
+    }
+}
 
 /// Checks whether the current process holds Windows Administrator elevation
 /// (required by LibreHardwareMonitorLib kernel sensors and PresentMon ETW traces).
@@ -62,6 +98,10 @@ pub fn check_elevation() -> ElevationStatus {
 /// Relaunches the current executable requesting Windows UAC elevation (`runas`).
 #[cfg(windows)]
 pub fn relaunch_as_admin() -> Result<(), String> {
+    if check_elevation().is_elevated {
+        return Err("Tach is already running with Administrator privileges.".to_string());
+    }
+
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
@@ -92,4 +132,73 @@ pub fn relaunch_as_admin() -> Result<(), String> {
 #[cfg(not(windows))]
 pub fn relaunch_as_admin() -> Result<(), String> {
     Err("UAC elevation relaunch is only supported on Windows 11.".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relaunch_and_exit_calls_exit_once_and_prevents_duplicate_relaunch() {
+        let guard = AtomicBool::new(false);
+        let mut launch_calls = 0usize;
+        let mut exit_calls = 0usize;
+
+        let first = relaunch_and_exit_with(
+            &guard,
+            || {
+                launch_calls += 1;
+                Ok(())
+            },
+            || {
+                exit_calls += 1;
+            },
+        );
+        assert_eq!(first, Ok(()));
+        assert_eq!(launch_calls, 1);
+        assert_eq!(exit_calls, 1);
+        assert!(guard.load(Ordering::SeqCst));
+
+        let second = relaunch_and_exit_with(
+            &guard,
+            || {
+                launch_calls += 1;
+                Ok(())
+            },
+            || {
+                exit_calls += 1;
+            },
+        );
+        assert_eq!(second, Ok(()));
+        assert_eq!(launch_calls, 1);
+        assert_eq!(exit_calls, 1);
+    }
+
+    #[test]
+    fn relaunch_and_exit_skips_exit_and_resets_guard_on_failure() {
+        let guard = AtomicBool::new(false);
+        let mut exit_calls = 0usize;
+
+        let failed = relaunch_and_exit_with(
+            &guard,
+            || Err("UAC declined".to_string()),
+            || {
+                exit_calls += 1;
+            },
+        );
+        assert_eq!(failed, Err("UAC declined".to_string()));
+        assert_eq!(exit_calls, 0);
+        assert!(!guard.load(Ordering::SeqCst));
+
+        let retried = relaunch_and_exit_with(
+            &guard,
+            || Ok(()),
+            || {
+                exit_calls += 1;
+            },
+        );
+        assert_eq!(retried, Ok(()));
+        assert_eq!(exit_calls, 1);
+        assert!(guard.load(Ordering::SeqCst));
+    }
 }

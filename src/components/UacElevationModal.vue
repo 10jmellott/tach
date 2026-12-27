@@ -9,22 +9,22 @@ const toast = useToast()
 const busy = ref(false)
 
 async function relaunchElevated() {
+  if (busy.value) return
   busy.value = true
   try {
     await bridge.requestAdminRelaunch()
     toast.push({
-      title: 'Elevation requested',
-      description: 'Approve the Windows UAC prompt to restart Tach as Administrator.',
+      title: 'Relaunching as Administrator',
+      description: 'Elevated instance started. Closing this window…',
       variant: 'info',
     })
   } catch (err) {
+    busy.value = false
     toast.push({
       title: 'Elevation unavailable',
       description: err instanceof Error ? err.message : String(err),
       variant: 'warning',
     })
-  } finally {
-    busy.value = false
   }
 }
 </script>
