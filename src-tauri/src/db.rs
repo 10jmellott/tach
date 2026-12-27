@@ -190,6 +190,7 @@ impl Database {
                 preset_name TEXT NOT NULL,
                 config_json TEXT NOT NULL,
                 is_locked INTEGER DEFAULT 0 NOT NULL,
+                is_archived INTEGER DEFAULT 0 NOT NULL,
                 schema_version INTEGER DEFAULT 1 NOT NULL
             );
 
@@ -317,7 +318,30 @@ impl Database {
         )
         .map_err(|e| format!("Failed to initialize SQLite schema: {e}"))?;
 
-        Self::migrate_hardware_profiles(conn)
+        Self::migrate_hardware_profiles(conn)?;
+        Self::migrate_suite_presets(conn)
+    }
+
+    /// Idempotently adds is_archived column to pre-existing suite_presets tables.
+    fn migrate_suite_presets(conn: &Connection) -> Result<(), String> {
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(suite_presets)")
+            .map_err(|e| e.to_string())?;
+        let existing: std::collections::HashSet<String> = stmt
+            .query_map([], |r| r.get::<_, String>(1))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        drop(stmt);
+
+        if !existing.contains("is_archived") {
+            conn.execute(
+                "ALTER TABLE suite_presets ADD COLUMN is_archived INTEGER DEFAULT 0 NOT NULL",
+                [],
+            )
+            .map_err(|e| format!("Failed migrating suite_presets.is_archived: {e}"))?;
+        }
+        Ok(())
     }
 
     /// Idempotently adds comprehensive hardware columns to pre-existing 15-column SQLite DBs.
@@ -1188,8 +1212,8 @@ impl Database {
         let conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
         let mut stmt = conn
             .prepare(
-                "SELECT id, module_type, preset_name, config_json, is_locked, schema_version
-                 FROM suite_presets ORDER BY module_type ASC, id ASC",
+                "SELECT id, module_type, preset_name, config_json, is_locked, is_archived, schema_version
+                 FROM suite_presets ORDER BY is_archived ASC, module_type ASC, id ASC",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
@@ -1201,7 +1225,8 @@ impl Database {
                     preset_name: r.get(2)?,
                     config_json: r.get(3)?,
                     is_locked: r.get::<_, i64>(4)? != 0,
-                    schema_version: r.get(5)?,
+                    is_archived: r.get::<_, i64>(5)? != 0,
+                    schema_version: r.get(6)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -1211,7 +1236,7 @@ impl Database {
     pub fn get_preset(&self, id: &str) -> Result<SuitePreset, String> {
         let conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
         conn.query_row(
-            "SELECT id, module_type, preset_name, config_json, is_locked, schema_version
+            "SELECT id, module_type, preset_name, config_json, is_locked, is_archived, schema_version
              FROM suite_presets WHERE id = ?1",
             params![id],
             |r| {
@@ -1222,11 +1247,130 @@ impl Database {
                     preset_name: r.get(2)?,
                     config_json: r.get(3)?,
                     is_locked: r.get::<_, i64>(4)? != 0,
-                    schema_version: r.get(5)?,
+                    is_archived: r.get::<_, i64>(5)? != 0,
+                    schema_version: r.get(6)?,
                 })
             },
         )
         .map_err(|e| format!("Preset '{id}' not found: {e}"))
+    }
+
+    pub fn create_preset(
+        &self,
+        module_type: ModuleType,
+        preset_name: &str,
+        config_json: &str,
+    ) -> Result<SuitePreset, String> {
+        let trimmed_name = preset_name.trim();
+        if trimmed_name.is_empty() {
+            return Err("Benchmark name cannot be empty.".to_string());
+        }
+        serde_json::from_str::<serde_json::Value>(config_json)
+            .map_err(|e| format!("Invalid preset config JSON: {e}"))?;
+
+        let prefix = match module_type {
+            ModuleType::Llm => "LLM",
+            ModuleType::Comfyui => "IMG",
+            ModuleType::Gaming => "GAME",
+        };
+        let slug: String = trimmed_name
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect::<String>()
+            .split('-')
+            .filter(|s| !s.is_empty())
+            .take(3)
+            .collect::<Vec<_>>()
+            .join("-");
+        let short_id = &Uuid::new_v4().simple().to_string()[..6];
+        let id = if slug.is_empty() {
+            format!("{prefix}-{short_id}")
+        } else {
+            format!("{prefix}-{slug}-{short_id}")
+        };
+
+        let conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        conn.execute(
+            "INSERT INTO suite_presets (id, module_type, preset_name, config_json, is_locked, is_archived, schema_version)
+             VALUES (?1, ?2, ?3, ?4, 0, 0, 1)",
+            params![id, module_type.as_str(), trimmed_name, config_json],
+        )
+        .map_err(|e| format!("Failed to create preset: {e}"))?;
+        drop(conn);
+        self.get_preset(&id)
+    }
+
+    pub fn set_preset_archived(&self, id: &str, archived: bool) -> Result<SuitePreset, String> {
+        let conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        let updated = conn
+            .execute(
+                "UPDATE suite_presets SET is_archived = ?1 WHERE id = ?2",
+                params![if archived { 1 } else { 0 }, id],
+            )
+            .map_err(|e| e.to_string())?;
+        if updated == 0 {
+            return Err(format!("Preset '{id}' not found."));
+        }
+        drop(conn);
+        self.get_preset(id)
+    }
+
+    pub fn delete_preset(&self, id: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        let exists: Option<i64> = conn
+            .query_row(
+                "SELECT 1 FROM suite_presets WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if exists.is_none() {
+            return Err(format!("Preset '{id}' not found."));
+        }
+        let ref_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM benchmark_runs WHERE preset_id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if ref_count > 0 {
+            return Err(format!(
+                "Cannot remove '{id}' because {ref_count} recorded run(s) reference it. Archive it instead to keep history intact."
+            ));
+        }
+        conn.execute("DELETE FROM suite_presets WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn delete_run(&self, id: &str) -> Result<(), String> {
+        let mut conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+
+        tx.execute("DELETE FROM llm_samples WHERE run_id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM comfyui_samples WHERE run_id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM gaming_captures WHERE run_id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM telemetry_samples WHERE run_id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        let deleted = tx
+            .execute("DELETE FROM benchmark_runs WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        if deleted == 0 {
+            return Err(format!("Run '{id}' not found."));
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        drop(conn);
+
+        let run_artifacts = self.artifacts_dir.join(id);
+        if run_artifacts.exists() {
+            let _ = std::fs::remove_dir_all(run_artifacts);
+        }
+        Ok(())
     }
 
     /// Rejects mutations against locked presets to prevent baseline configuration drift (PRD §8).

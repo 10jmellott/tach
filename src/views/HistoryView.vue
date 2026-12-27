@@ -30,6 +30,7 @@ const unstableOnly = ref(false)
 
 const drawerOpen = ref(false)
 const detail = ref<RunDetail | null>(null)
+const deletingRun = ref(false)
 
 const importOpen = ref(false)
 const importForm = ref({
@@ -161,6 +162,31 @@ async function onRowClick(row: TableRow) {
   drawerOpen.value = true
 }
 
+async function handleDeleteRun() {
+  if (!detail.value || deletingRun.value) return
+  deletingRun.value = true
+  try {
+    const runId = detail.value.run.id
+    const label = detail.value.preset.presetName
+    await store.deleteRun(runId)
+    drawerOpen.value = false
+    detail.value = null
+    toast.push({
+      title: 'Run deleted',
+      description: `Removed run for ${label} from history.`,
+      variant: 'info',
+    })
+  } catch (err) {
+    toast.push({
+      title: 'Delete failed',
+      description: err instanceof Error ? err.message : String(err),
+      variant: 'error',
+    })
+  } finally {
+    deletingRun.value = false
+  }
+}
+
 async function handleExport(format: ProfileExportFormat) {
   const targetId = effectiveProfileId.value === 'all' ? store.activeProfileId : effectiveProfileId.value
   const profile = store.profiles.find((p) => p.id === targetId) ?? store.activeProfile
@@ -290,6 +316,25 @@ async function handleImportCsv() {
           <AyuCode block size="sm">{{ detail.preset.configJson }}</AyuCode>
         </div>
       </div>
+
+      <template #footer>
+        <div class="gbs-actions" style="justify-content: space-between; width: 100%">
+          <AyuButton
+            v-if="detail"
+            variant="destructive"
+            :loading="deletingRun"
+            @click="handleDeleteRun"
+          >
+            <AyuIcon name="trash" size="sm" />
+            Delete Run
+          </AyuButton>
+          <span v-else />
+          <AyuButton variant="ghost" @click="drawerOpen = false">
+            <AyuIcon name="close" size="sm" />
+            Close
+          </AyuButton>
+        </div>
+      </template>
     </AyuDialog>
 
     <AyuDialog

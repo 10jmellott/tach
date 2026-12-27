@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import {
   AyuBadge,
   AyuButton,
@@ -15,7 +15,6 @@ import { downloadTextFile, exportProfileReport, profileSlug, type ProfileExportF
 
 const store = useBenchStore()
 const toast = useToast()
-const probing = ref(false)
 
 async function refreshHardwareDetection() {
   try {
@@ -137,6 +136,14 @@ const powerSeries = computed(() => store.telemetryHistory.map((s) => s.powerW))
 const vramSeries = computed(() => store.telemetryHistory.map((s) => s.vramUsedMb))
 const clockSeries = computed(() => store.telemetryHistory.map((s) => s.coreClockMhz))
 
+const showTelemetryStrip = computed(() => {
+  if (store.settings.sensorProvider === 'simulated') return true
+  const sample = store.latestTelemetry
+  if (!sample) return false
+  const provider = sample.provider?.trim().toLowerCase()
+  return Boolean(provider && provider !== 'simulated')
+})
+
 // Group latest completed run per preset for the active card scoreboard
 const activeCompletedRuns = computed(() =>
   store.activeProfileRuns.filter((r) => !r.isWarmup && r.status === 'completed')
@@ -247,7 +254,6 @@ const systemSpecs = computed(() => {
   return [
     { key: 'GPU', val: (p?.gpuName && p.gpuName !== '-' ? p.gpuName : d?.gpuName) || '-' },
     { key: 'GPU Specs', val: gpuSpec || '-' },
-    { key: 'Native FP8', val: p?.gpuFp8Native ? 'Yes (Hardware FP8)' : '-' },
     { key: 'Driver / VBIOS', val: `${driverVal} · ${p?.vbios || '-'}` },
     { key: 'CPU', val: cpuSpec || '-' },
     { key: 'Chipset / Board', val: boardSpec || '-' },
@@ -258,35 +264,8 @@ const systemSpecs = computed(() => {
     { key: 'Cooling', val: p?.chassisCooling || '-' },
     { key: 'ReBAR / HAGS', val: `${p?.rebarEnabled ? 'Enabled' : '-'} / ${hags ? 'On' : '-'}` },
     { key: 'Displays', val: profileDisplays || detectedDisplays || '-' },
-    { key: 'Ambient', val: p?.ambientTempC != null ? `${p.ambientTempC.toFixed(1)} °C` : '-' },
   ]
 })
-
-const endpointStrip = computed(() => [
-  { key: 'ollama', label: 'Ollama', url: store.settings.ollamaEndpoint },
-  { key: 'openai', label: 'OpenAI SSE', url: store.settings.openaiEndpoint },
-  { key: 'comfyui', label: 'ComfyUI', url: store.settings.comfyuiEndpoint },
-  { key: 'presentmon', label: 'PresentMon', url: store.settings.presentmonPath },
-])
-
-function healthFor(url: string) {
-  return store.endpointHealth.find((e) => e.endpointUrl === url)
-}
-
-async function testEndpoints() {
-  probing.value = true
-  try {
-    const res = await store.checkEndpoints()
-    const online = res.filter((r) => r.reachable).length
-    toast.push({
-      title: 'Endpoint probe complete',
-      description: `${online}/${res.length} local endpoints responded.`,
-      variant: online > 0 ? 'success' : 'info',
-    })
-  } finally {
-    probing.value = false
-  }
-}
 
 async function launchPreset(presetId: string) {
   store.selectedPresetId = presetId
@@ -362,8 +341,8 @@ async function handleExport(format: ProfileExportFormat) {
       </div>
     </div>
 
-    <!-- Section 1: Live Telemetry Instrument Strip -->
-    <div class="gbs-grid-4">
+    <!-- Section 1: Live Telemetry Instrument Strip (shown only for real data or explicit simulation) -->
+    <div v-if="showTelemetryStrip" class="gbs-grid-4">
       <AyuCard variant="elevated" padding="md">
         <div class="gbs-kpi-card">
           <div class="gbs-kpi-label">
@@ -504,29 +483,6 @@ async function handleExport(format: ProfileExportFormat) {
         </div>
       </dl>
     </AyuCard>
-
-    <!-- Compact Local Services Strip -->
-    <AyuCard variant="panel" padding="md">
-      <div class="gbs-endpoints-strip">
-        <div class="gbs-endpoints-items">
-          <div v-for="ep in endpointStrip" :key="ep.key" class="gbs-ep-chip">
-            <AyuBadge
-              :tone="healthFor(ep.url)?.reachable ? 'success' : 'neutral'"
-              variant="soft"
-              dot
-              mono
-            >
-              {{ ep.label }}
-            </AyuBadge>
-            <span class="gbs-ep-url">{{ ep.url }}</span>
-          </div>
-        </div>
-        <AyuButton size="sm" variant="soft" :loading="probing" @click="testEndpoints">
-          <AyuIcon name="rotateCcw" size="sm" />
-          Probe Endpoints
-        </AyuButton>
-      </div>
-    </AyuCard>
   </section>
 </template>
 
@@ -586,32 +542,5 @@ async function handleExport(format: ProfileExportFormat) {
   border-radius: var(--radius-panel);
   background-color: var(--bg-panel);
   border: var(--border-width-thin) dashed var(--border-default);
-}
-
-.gbs-endpoints-strip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-
-.gbs-endpoints-items {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.gbs-ep-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.gbs-ep-url {
-  font-family: var(--font-code);
-  font-size: 11px;
-  color: var(--text-muted);
 }
 </style>

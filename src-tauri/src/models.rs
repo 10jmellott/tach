@@ -224,6 +224,8 @@ pub struct SuitePreset {
     pub preset_name: String,
     pub config_json: String,
     pub is_locked: bool,
+    #[serde(default)]
+    pub is_archived: bool,
     pub schema_version: i64,
 }
 
@@ -477,6 +479,42 @@ pub struct EndpointHealth {
     pub latency_ms: Option<f64>,
     pub details: String,
     pub models_or_stats: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OllamaPullProgress {
+    pub model_name: String,
+    pub status: String,
+    pub completed: Option<u64>,
+    pub total: Option<u64>,
+    pub pct: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComfyWorkflowCheckInput {
+    pub id: String,
+    pub workflow_json: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ComfyMissingModel {
+    pub node_id: String,
+    pub class_type: String,
+    pub input_name: String,
+    pub model_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComfyWorkflowValidation {
+    pub id: String,
+    pub status: String, // "valid" | "missing_models" | "missing_nodes" | "no_workflow" | "invalid_json" | "unreachable"
+    pub missing_models: Vec<ComfyMissingModel>,
+    pub missing_nodes: Vec<String>,
+    pub details: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

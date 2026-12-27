@@ -12,6 +12,7 @@ import type {
   HardwareCatalog,
   HardwareProfile,
   ImportPresentMonInput,
+  ModuleType,
   OrchestratorState,
   PreswapStep,
   RunDetail,
@@ -443,6 +444,22 @@ const store = reactive({
     presets.value = await bridge.listPresets()
     return updated
   },
+  createPreset: async (moduleType: ModuleType, presetName: string, configJson: string) => {
+    const created = await bridge.createPreset(moduleType, presetName, configJson)
+    presets.value = await bridge.listPresets()
+    dbDiagnostics.value = await bridge.getDbDiagnostics()
+    return created
+  },
+  setPresetArchived: async (presetId: string, archived: boolean) => {
+    const updated = await bridge.setPresetArchived(presetId, archived)
+    presets.value = await bridge.listPresets()
+    return updated
+  },
+  deletePreset: async (presetId: string) => {
+    await bridge.deletePreset(presetId)
+    presets.value = await bridge.listPresets()
+    dbDiagnostics.value = await bridge.getDbDiagnostics()
+  },
   startRun: async (profileId: string, presetId: string, dryRun: boolean) => {
     tokenOutputBuffer.value = ''
     thermalAlert.value = null
@@ -485,6 +502,10 @@ const store = reactive({
   },
   getRunDetail: async (runId: string): Promise<RunDetail> => {
     return bridge.getRunDetail(runId)
+  },
+  deleteRun: async (runId: string) => {
+    await bridge.deleteRun(runId)
+    await store.refreshRunsAndCompare()
   },
 })
 

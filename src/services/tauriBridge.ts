@@ -3,6 +3,8 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import hardwareCatalogJson from '../../shared/hardware-catalog.json'
 import type {
   AppSettings,
+  ComfyWorkflowCheckInput,
+  ComfyWorkflowValidation,
   ComparisonReport,
   CreateProfileInput,
   DbDiagnostics,
@@ -15,6 +17,8 @@ import type {
   HardwareCatalog,
   HardwareProfile,
   ImportPresentMonInput,
+  ModuleType,
+  OllamaPullProgress,
   OrchestratorState,
   PresetComparisonRow,
   PreswapStep,
@@ -44,6 +48,7 @@ const simPresets: SuitePreset[] = [
     moduleType: 'llm',
     presetName: 'Short QA — Baseline Latency',
     isLocked: true,
+    isArchived: false,
     schemaVersion: 1,
     configJson: JSON.stringify({
       category: 'Baseline Latency',
@@ -64,6 +69,7 @@ const simPresets: SuitePreset[] = [
     moduleType: 'llm',
     presetName: 'Code Gen — Synthetic Throughput',
     isLocked: true,
+    isArchived: false,
     schemaVersion: 1,
     configJson: JSON.stringify({
       category: 'Synthetic Throughput',
@@ -84,6 +90,7 @@ const simPresets: SuitePreset[] = [
     moduleType: 'llm',
     presetName: 'RAG Medium — Prefill Stress (4K)',
     isLocked: true,
+    isArchived: false,
     schemaVersion: 1,
     configJson: JSON.stringify({
       category: 'Prefill Stress (4K)',
@@ -104,6 +111,7 @@ const simPresets: SuitePreset[] = [
     moduleType: 'llm',
     presetName: 'RAG Long — Context Scaling (8K)',
     isLocked: true,
+    isArchived: false,
     schemaVersion: 1,
     configJson: JSON.stringify({
       category: 'Context Scaling (8K)',
@@ -124,6 +132,7 @@ const simPresets: SuitePreset[] = [
     moduleType: 'llm',
     presetName: 'Reasoning — Power/Thermal Soak',
     isLocked: true,
+    isArchived: false,
     schemaVersion: 1,
     configJson: JSON.stringify({
       category: 'Power/Thermal Soak',
@@ -144,6 +153,7 @@ const simPresets: SuitePreset[] = [
     moduleType: 'comfyui',
     presetName: 'Z-Image Turbo (6B INT8)',
     isLocked: true,
+    isArchived: false,
     schemaVersion: 1,
     configJson: JSON.stringify({
       baseModel: 'Z-Image Turbo (6B, Apache 2.0)',
@@ -164,6 +174,7 @@ const simPresets: SuitePreset[] = [
     moduleType: 'comfyui',
     presetName: 'FLUX 3 Image Klein (5.6B INT8)',
     isLocked: true,
+    isArchived: false,
     schemaVersion: 1,
     configJson: JSON.stringify({
       baseModel: 'FLUX 3 Image Klein (5.6B, Oct 2026)',
@@ -184,6 +195,7 @@ const simPresets: SuitePreset[] = [
     moduleType: 'comfyui',
     presetName: 'Krea 2 Turbo (12B DiT FP8)',
     isLocked: true,
+    isArchived: false,
     schemaVersion: 1,
     configJson: JSON.stringify({
       baseModel: 'Krea 2 Turbo (12B DiT)',
@@ -204,6 +216,7 @@ const simPresets: SuitePreset[] = [
     moduleType: 'comfyui',
     presetName: 'Qwen-Image-2.1 (7B+8B INT8)',
     isLocked: true,
+    isArchived: false,
     schemaVersion: 1,
     configJson: JSON.stringify({
       baseModel: 'Qwen-Image-2.1 / Turbo',
@@ -224,6 +237,7 @@ const simPresets: SuitePreset[] = [
     moduleType: 'comfyui',
     presetName: 'HiRes Batch Stress (B4)',
     isLocked: false,
+    isArchived: false,
     schemaVersion: 1,
     configJson: JSON.stringify({
       baseModel: 'Z-Image Turbo (6B INT8) / HiDream-O1-Image',
@@ -244,6 +258,7 @@ const simPresets: SuitePreset[] = [
     moduleType: 'comfyui',
     presetName: 'Custom ComfyUI API Workflow',
     isLocked: false,
+    isArchived: false,
     schemaVersion: 1,
     configJson: JSON.stringify({
       baseModel: 'User-Defined (legacy SDXL ref or custom DiT)',
@@ -265,6 +280,7 @@ const simPresets: SuitePreset[] = [
     moduleType: 'gaming',
     presetName: 'Path of Exile 2 — 4K Native',
     isLocked: true,
+    isArchived: false,
     schemaVersion: 1,
     configJson: JSON.stringify({
       gameTitle: 'Path of Exile 2',
@@ -282,6 +298,7 @@ const simPresets: SuitePreset[] = [
     moduleType: 'gaming',
     presetName: 'Cyberpunk 2077 — 4K RT Ultra',
     isLocked: true,
+    isArchived: false,
     schemaVersion: 1,
     configJson: JSON.stringify({
       gameTitle: 'Cyberpunk 2077',
@@ -299,6 +316,7 @@ const simPresets: SuitePreset[] = [
     moduleType: 'gaming',
     presetName: 'Black Myth: Wukong — 1440p UE5',
     isLocked: true,
+    isArchived: false,
     schemaVersion: 1,
     configJson: JSON.stringify({
       gameTitle: 'Black Myth: Wukong',
@@ -316,6 +334,7 @@ const simPresets: SuitePreset[] = [
     moduleType: 'gaming',
     presetName: 'Counter-Strike 2 — 1440p Native',
     isLocked: true,
+    isArchived: false,
     schemaVersion: 1,
     configJson: JSON.stringify({
       gameTitle: 'Counter-Strike 2',
@@ -742,9 +761,56 @@ export const bridge = {
     return { ...target }
   },
 
+  async createPreset(moduleType: ModuleType, presetName: string, configJson: string): Promise<SuitePreset> {
+    if (isTauriRuntime()) return invoke('create_preset', { moduleType, presetName, configJson })
+    const trimmed = presetName.trim()
+    if (!trimmed) throw new Error('Benchmark name cannot be empty.')
+    JSON.parse(configJson)
+    const prefix = moduleType === 'llm' ? 'LLM' : moduleType === 'comfyui' ? 'IMG' : 'GAME'
+    const slug = trimmed.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24)
+    const shortId = Math.random().toString(36).slice(2, 8)
+    const created: SuitePreset = {
+      id: slug ? `${prefix}-${slug}-${shortId}` : `${prefix}-${shortId}`,
+      moduleType,
+      presetName: trimmed,
+      configJson,
+      isLocked: false,
+      isArchived: false,
+      schemaVersion: 1,
+    }
+    simPresets.push(created)
+    return { ...created }
+  },
+
+  async setPresetArchived(presetId: string, archived: boolean): Promise<SuitePreset> {
+    if (isTauriRuntime()) return invoke('set_preset_archived', { presetId, archived })
+    const target = simPresets.find((p) => p.id === presetId)
+    if (!target) throw new Error(`Preset '${presetId}' not found.`)
+    target.isArchived = archived
+    return { ...target }
+  },
+
+  async deletePreset(presetId: string): Promise<void> {
+    if (isTauriRuntime()) return invoke('delete_preset', { presetId })
+    const refCount = simRuns.filter((r) => r.presetId === presetId).length
+    if (refCount > 0) {
+      throw new Error(`Cannot remove '${presetId}' because ${refCount} recorded run(s) reference it. Archive it instead.`)
+    }
+    const idx = simPresets.findIndex((p) => p.id === presetId)
+    if (idx === -1) throw new Error(`Preset '${presetId}' not found.`)
+    simPresets.splice(idx, 1)
+  },
+
   async listRuns(): Promise<RunListItem[]> {
     if (isTauriRuntime()) return invoke('list_runs')
     return [...simRuns]
+  },
+
+  async deleteRun(runId: string): Promise<void> {
+    if (isTauriRuntime()) return invoke('delete_run', { runId })
+    const idx = simRuns.findIndex((r) => r.id === runId)
+    if (idx === -1) throw new Error(`Run '${runId}' not found.`)
+    simRuns.splice(idx, 1)
   },
 
   async getRunDetail(runId: string): Promise<RunDetail> {
@@ -987,6 +1053,44 @@ export const bridge = {
   async testSingleEndpoint(url: string, serviceType: string): Promise<EndpointHealth> {
     if (isTauriRuntime()) return invoke('test_single_endpoint', { url, serviceType })
     return formatLocalEndpointCheck(url, serviceType)
+  },
+
+  async pullOllamaModel(endpointUrl: string, modelName: string): Promise<string> {
+    if (isTauriRuntime()) return invoke('pull_ollama_model', { endpointUrl, modelName })
+    throw new Error('Pulling Ollama models requires the Tauri desktop app.')
+  },
+
+  async onOllamaPullProgress(handler: (progress: OllamaPullProgress) => void): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<OllamaPullProgress>('ollama:pull_progress', (event) => handler(event.payload))
+    }
+    return () => {}
+  },
+
+  async validateComfyUiWorkflows(
+    endpointUrl: string,
+    workflows: ComfyWorkflowCheckInput[]
+  ): Promise<ComfyWorkflowValidation[]> {
+    if (isTauriRuntime()) return invoke('validate_comfyui_workflows_cmd', { endpointUrl, workflows })
+    return workflows.map((w) => {
+      const trimmed = w.workflowJson.trim()
+      if (!trimmed || trimmed === '{}') {
+        return {
+          id: w.id,
+          status: 'no_workflow',
+          missingModels: [],
+          missingNodes: [],
+          details: 'No ComfyUI workflow JSON attached yet.',
+        }
+      }
+      return {
+        id: w.id,
+        status: 'unreachable',
+        missingModels: [],
+        missingNodes: [],
+        details: 'Browser preview mode — run inside Tauri desktop shell to validate against ComfyUI /object_info.',
+      }
+    })
   },
 
   async importPresentMonCsv(input: ImportPresentMonInput): Promise<GamingCapture> {

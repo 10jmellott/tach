@@ -1,23 +1,24 @@
-use crate::comfyui::check_comfyui_endpoint;
+use crate::comfyui::{check_comfyui_endpoint, validate_comfyui_workflows};
 use crate::db::Database;
 use crate::elevation::{
     check_elevation, relaunch_and_exit_with, relaunch_as_admin, relaunch_guard,
 };
 use crate::exporter::export_comparison;
 use crate::gaming::{import_gaming_capture, ImportGamingRequest};
-use crate::llm::check_llm_endpoint;
+use crate::llm::{check_llm_endpoint, pull_ollama_model as pull_ollama_model_impl};
 use crate::models::{
-    AppSettings, ComparisonReport, CreateProfileInput, DbDiagnostics, DetectedDisplay,
-    DetectedSystemInfo, ElevationStatus, EndpointHealth, ExportFormat, GamingCapture,
-    HardwareCatalog, HardwareProfile, OrchestratorState, PreswapStep, RelaunchResult, RunDetail,
-    RunListItem, SuitePreset, TelemetrySample,
+    AppSettings, ComfyWorkflowCheckInput, ComfyWorkflowValidation, ComparisonReport,
+    CreateProfileInput, DbDiagnostics, DetectedDisplay, DetectedSystemInfo, ElevationStatus,
+    EndpointHealth, ExportFormat, GamingCapture, HardwareCatalog, HardwareProfile, ModuleType,
+    OrchestratorState, PreswapStep, RelaunchResult, RunDetail, RunListItem, SuitePreset,
+    TelemetrySample,
 };
 use crate::network::validate_local_endpoint;
 use crate::orchestrator::{start_benchmark_run, Orchestrator};
 use crate::sysdetect;
 use crate::telemetry::TelemetryShared;
 use std::sync::Arc;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 
 pub struct AppState {
     pub db: Arc<Database>,
@@ -122,6 +123,30 @@ pub fn update_preset_config(
 }
 
 #[tauri::command]
+pub fn create_preset(
+    state: State<'_, AppState>,
+    module_type: ModuleType,
+    preset_name: String,
+    config_json: String,
+) -> Result<SuitePreset, String> {
+    state.db.create_preset(module_type, &preset_name, &config_json)
+}
+
+#[tauri::command]
+pub fn set_preset_archived(
+    state: State<'_, AppState>,
+    preset_id: String,
+    archived: bool,
+) -> Result<SuitePreset, String> {
+    state.db.set_preset_archived(&preset_id, archived)
+}
+
+#[tauri::command]
+pub fn delete_preset(state: State<'_, AppState>, preset_id: String) -> Result<(), String> {
+    state.db.delete_preset(&preset_id)
+}
+
+#[tauri::command]
 pub fn list_runs(state: State<'_, AppState>) -> Result<Vec<RunListItem>, String> {
     state.db.list_runs()
 }
@@ -129,6 +154,11 @@ pub fn list_runs(state: State<'_, AppState>) -> Result<Vec<RunListItem>, String>
 #[tauri::command]
 pub fn get_run_detail(state: State<'_, AppState>, run_id: String) -> Result<RunDetail, String> {
     state.db.get_run_detail(&run_id)
+}
+
+#[tauri::command]
+pub fn delete_run(state: State<'_, AppState>, run_id: String) -> Result<(), String> {
+    state.db.delete_run(&run_id)
 }
 
 #[tauri::command]
@@ -182,6 +212,26 @@ pub async fn test_single_endpoint(url: String, service_type: String) -> Endpoint
     } else {
         check_llm_endpoint(&url, &service_type).await
     }
+}
+
+#[tauri::command]
+pub async fn pull_ollama_model(
+    app: AppHandle,
+    endpoint_url: String,
+    model_name: String,
+) -> Result<String, String> {
+    pull_ollama_model_impl(&endpoint_url, &model_name, move |progress| {
+        let _ = app.emit("ollama:pull_progress", progress);
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn validate_comfyui_workflows_cmd(
+    endpoint_url: String,
+    workflows: Vec<ComfyWorkflowCheckInput>,
+) -> Vec<ComfyWorkflowValidation> {
+    validate_comfyui_workflows(&endpoint_url, workflows).await
 }
 
 #[tauri::command]

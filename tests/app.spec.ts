@@ -165,7 +165,7 @@ describe('Tach UI & Design System Contracts', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('LLM Benchmarks')
-    expect(wrapper.text()).toContain('Configure')
+    expect(wrapper.text()).toContain('Run')
   })
 
   it('renders Compare Parity Matrix, Swap Checklist tab, and ImageDiffSlider', async () => {
@@ -310,5 +310,300 @@ describe('Tach UI & Design System Contracts', () => {
     await flushPromises()
     expect(saveHandler).toHaveBeenCalledTimes(2)
     expect(relaunchSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('hides Overview telemetry graphs when data is not real unless simulating', async () => {
+    const wrapper = mount(App)
+    await flushPromises()
+
+    const store = useBenchStore()
+    const origProvider = store.settings.sensorProvider
+    const origHistory = [...store.telemetryHistory]
+
+    try {
+      // Simulation mode enabled -> telemetry strip visible
+      store.settings.sensorProvider = 'simulated'
+      await flushPromises()
+      expect(wrapper.text()).toContain('Core Temp')
+      expect(wrapper.text()).toContain('Board Power')
+      expect(wrapper.text()).toContain('VRAM Usage')
+      expect(wrapper.text()).toContain('Core Clock')
+
+      // Not simulating, simulated sample -> hidden
+      store.settings.sensorProvider = 'auto'
+      await flushPromises()
+      expect(wrapper.text()).not.toContain('Core Temp')
+      expect(wrapper.text()).not.toContain('Board Power')
+      expect(wrapper.text()).not.toContain('VRAM Usage')
+      expect(wrapper.text()).not.toContain('Core Clock')
+
+      // Not simulating, no telemetry samples -> hidden
+      store.telemetryHistory = []
+      await flushPromises()
+      expect(wrapper.text()).not.toContain('Core Temp')
+
+      // Not simulating, real sensor provider sample -> visible
+      store.telemetryHistory = [{
+        ...origHistory[0]!,
+        provider: 'nvml',
+      }]
+      await flushPromises()
+      expect(wrapper.text()).toContain('Core Temp')
+      expect(wrapper.text()).toContain('Board Power')
+      expect(wrapper.text()).toContain('VRAM Usage')
+      expect(wrapper.text()).toContain('Core Clock')
+    } finally {
+      store.settings.sensorProvider = origProvider
+      store.telemetryHistory = origHistory
+    }
+  })
+
+  it('shows Ollama dropdown, flags missing Ollama models with Pull button, and keeps Built-in Prompts above the Prompt box', async () => {
+    vi.spyOn(bridge, 'testSingleEndpoint').mockResolvedValue({
+      endpointUrl: 'http://127.0.0.1:11434',
+      serviceType: 'ollama',
+      reachable: true,
+      latencyMs: 12,
+      details: 'Connected (2 model(s) listed)',
+      modelsOrStats: ['gemma-4-12b-unified:latest', 'llama3.2:latest'],
+    })
+    const pullSpy = vi.spyOn(bridge, 'pullOllamaModel').mockResolvedValue('Pulled model')
+
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+
+    const suiteBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().includes('Benchmarks'))
+    await suiteBtn!.trigger('click')
+    await flushPromises()
+
+    // gemma-4-26b-a4b-moe is not in mocked Ollama models -> flagged as Missing model with destructive Pull and no Run button
+    expect(wrapper.text()).toContain('Missing model')
+    const codeGenRow = wrapper.findAll('tr').find((tr) => tr.text().includes('Code Gen'))
+    expect(codeGenRow).toBeTruthy()
+    const pullBtn = codeGenRow!.findAll('button').find((b) => b.text().trim() === 'Pull')
+    expect(pullBtn).toBeTruthy()
+    expect(pullBtn!.classes()).toContain('ayu-btn--destructive')
+    expect(codeGenRow!.findAll('button').find((b) => b.text().trim() === 'Run')).toBeUndefined()
+    await pullBtn!.trigger('click')
+    await flushPromises()
+    expect(pullSpy).toHaveBeenCalledTimes(1)
+
+    // Open Configure dialog by clicking the row name (Configure/Archive/Remove buttons are hidden outside)
+    expect(codeGenRow!.findAll('button').find((b) => b.text().trim() === 'Configure')).toBeUndefined()
+    await codeGenRow!.trigger('click')
+    await flushPromises()
+
+    // Verify Built-in Prompts sits inside the Prompt field directly above the textarea
+    const textarea = document.body.querySelector('#llm-prompt-textarea')
+    expect(textarea).toBeTruthy()
+    const promptContainer = textarea!.parentElement
+    expect(promptContainer?.textContent).toContain('Built-in Prompts')
+    expect(promptContainer?.textContent).toContain('Short QA')
+
+    // Verify missing model callout and Ollama dropdown exist in dialog
+    expect(document.body.textContent).toContain('Model not installed in Ollama')
+    const comboboxes = Array.from(document.body.querySelectorAll('[role="combobox"]'))
+    expect(comboboxes.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('flags ComfyUI benchmarks with missing models returned from validation API', async () => {
+    vi.spyOn(bridge, 'validateComfyUiWorkflows').mockImplementation(async (_url, workflows) =>
+      workflows.map((w, idx) =>
+        idx === 0
+          ? {
+              id: w.id,
+              status: 'missing_models',
+              missingModels: [
+                {
+                  nodeId: '4',
+                  classType: 'CheckpointLoaderSimple',
+                  inputName: 'ckpt_name',
+                  modelName: 'zimage_turbo.safetensors',
+                },
+              ],
+              missingNodes: [],
+              details: 'Missing model(s): zimage_turbo.safetensors',
+            }
+          : {
+              id: w.id,
+              status: 'valid',
+              missingModels: [],
+              missingNodes: [],
+              details: 'All workflow nodes and models are available.',
+            }
+      )
+    )
+
+    const wrapper = mount(App)
+    await flushPromises()
+
+    const suiteBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().includes('Benchmarks'))
+    await suiteBtn!.trigger('click')
+    await flushPromises()
+
+    const imgTab = wrapper.findAll('[role="tab"]').find((el) => el.text().includes('Image (ComfyUI)'))
+    await imgTab!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Missing 1 model(s)')
+    expect(wrapper.text()).toContain('Validate Models')
+  })
+
+  it('moves Archive/Remove into modal, shows Archive only for benchmarks with runs, and hides Run when model is missing', async () => {
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+
+    const suiteBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().includes('Benchmarks'))
+    await suiteBtn!.trigger('click')
+    await flushPromises()
+
+    // Add a new unused LLM benchmark
+    const addBtn = wrapper.findAll('button').find((b) => b.text().includes('Add LLM Benchmark'))
+    expect(addBtn).toBeTruthy()
+    await addBtn!.trigger('click')
+    await flushPromises()
+
+    const nameInput = Array.from(document.body.querySelectorAll('input')).find(
+      (i) => i.getAttribute('placeholder')?.includes('Llama 3.2')
+    ) as HTMLInputElement | undefined
+    expect(nameInput).toBeTruthy()
+    nameInput!.value = 'Custom Test LLM'
+    nameInput!.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushPromises()
+
+    const createBtn = Array.from(document.body.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Create Benchmark'
+    )
+    expect(createBtn).toBeTruthy()
+    createBtn!.click()
+    await flushPromises()
+    expect(wrapper.findAll('tr').find((tr) => tr.text().includes('Custom Test LLM'))).toBeTruthy()
+
+    // Row actions should NOT contain Archive, Remove, or Configure
+    const customRow = wrapper.findAll('tr').find((tr) => tr.text().includes('Custom Test LLM'))
+    expect(customRow!.findAll('button').find((b) => b.text().trim() === 'Archive')).toBeUndefined()
+    expect(customRow!.findAll('button').find((b) => b.text().trim() === 'Remove')).toBeUndefined()
+    expect(customRow!.findAll('button').find((b) => b.text().trim() === 'Configure')).toBeUndefined()
+
+    // Open modal for unused benchmark -> shows Remove, NOT Archive
+    await customRow!.trigger('click')
+    await flushPromises()
+    const removeModalBtn = Array.from(document.body.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Remove'
+    )
+    const archiveModalBtnForUnused = Array.from(document.body.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Archive'
+    )
+    expect(removeModalBtn).toBeTruthy()
+    expect(archiveModalBtnForUnused).toBeUndefined()
+    removeModalBtn!.click()
+    await flushPromises()
+    expect(wrapper.findAll('tr').find((tr) => tr.text().includes('Custom Test LLM'))).toBeUndefined()
+
+    // Open modal for locked benchmark with runs -> shows Archive, NOT Remove
+    const shortQaRow = wrapper.findAll('tr').find((tr) => tr.text().includes('Short QA'))
+    expect(shortQaRow).toBeTruthy()
+    await shortQaRow!.trigger('click')
+    await flushPromises()
+    const archiveModalBtn = Array.from(document.body.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Archive'
+    )
+    const removeModalBtnForLocked = Array.from(document.body.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Remove'
+    )
+    expect(archiveModalBtn).toBeTruthy()
+    expect(removeModalBtnForLocked).toBeUndefined()
+    archiveModalBtn!.click()
+    await flushPromises()
+    expect(wrapper.findAll('tr').find((tr) => tr.text().includes('Short QA'))).toBeUndefined()
+    expect(wrapper.text()).toContain('Show archived (1)')
+
+    // Verify it is hidden in Run view
+    const runBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().trim().startsWith('Run'))
+    await runBtn!.trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('tr').find((tr) => tr.text().includes('Short QA'))).toBeUndefined()
+
+    // Go back to Benchmarks, toggle Show archived, open modal and restore
+    await suiteBtn!.trigger('click')
+    await flushPromises()
+    const showArchivedSwitch = wrapper.find('[role="switch"]')
+    await showArchivedSwitch.trigger('click')
+    await flushPromises()
+    const archivedRow = wrapper.findAll('tr').find((tr) => tr.text().includes('Short QA'))
+    expect(archivedRow).toBeTruthy()
+    expect(archivedRow!.text()).toContain('Archived')
+
+    await archivedRow!.trigger('click')
+    await flushPromises()
+    const restoreModalBtn = Array.from(document.body.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Restore'
+    )
+    expect(restoreModalBtn).toBeTruthy()
+    restoreModalBtn!.click()
+    await flushPromises()
+    expect(wrapper.findAll('tr').find((tr) => tr.text().includes('Short QA'))).toBeTruthy()
+  })
+
+  it('deletes a recorded run from the Run Detail drawer in History', async () => {
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+
+    const store = useBenchStore()
+    // Seed a run via PresentMon CSV import
+    await store.importPresentMonCsv({
+      profileId: store.activeProfileId,
+      presetId: 'GAME-POE2-4K',
+      gameTitle: 'Path of Exile 2 Delete Test',
+      api: 'DirectX 12',
+      resolution: '3840x2160',
+      presetLabel: 'High',
+      upscalerMode: 'Native (100%)',
+      rtEnabled: false,
+      avgPowerW: 300,
+      csvContent: 'MsBetweenPresents\n12.5\n12.8\n12.2',
+    })
+    await flushPromises()
+
+    const resultsBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().includes('Results'))
+    await resultsBtn!.trigger('click')
+    await flushPromises()
+
+    const runRow = wrapper.findAll('tr').find((tr) => tr.text().includes('GAME-POE2-4K'))
+    expect(runRow).toBeTruthy()
+    await runRow!.trigger('click')
+    await flushPromises()
+
+    const deleteBtn = Array.from(document.body.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Delete Run'
+    )
+    expect(deleteBtn).toBeTruthy()
+    deleteBtn!.click()
+    await flushPromises()
+
+    expect(wrapper.findAll('tr').find((tr) => tr.text().includes('GAME-POE2-4K'))).toBeUndefined()
+  })
+
+  it('shows Endpoints in sidebar below the active card and probes on startup and every 60s', async () => {
+    vi.useFakeTimers()
+    const checkSpy = vi.spyOn(bridge, 'checkEndpoints').mockResolvedValue([])
+    try {
+      const wrapper = mount(App)
+      await flushPromises()
+
+      const sidebar = wrapper.find('.gbs-sidebar')
+      expect(sidebar.text()).toContain('Endpoints')
+      expect(sidebar.text()).toContain('Ollama')
+      expect(sidebar.text()).toContain('ComfyUI')
+      expect(wrapper.text()).not.toContain('Probe Endpoints')
+
+      expect(checkSpy).toHaveBeenCalledTimes(1)
+
+      await vi.advanceTimersByTimeAsync(60_000)
+      await flushPromises()
+      expect(checkSpy).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

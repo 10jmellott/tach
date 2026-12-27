@@ -117,6 +117,11 @@ pub fn spawn_telemetry_loop(
             let interval_ms = settings.polling_interval_ms.clamp(250, 2000);
             tokio::time::sleep(Duration::from_millis(interval_ms)).await;
 
+            // Only emit synthetic GPU telemetry when simulation mode is explicitly enabled.
+            if settings.sensor_provider != "simulated" {
+                continue;
+            }
+
             sys.refresh_cpu_usage();
             sys.refresh_memory();
             let cpu_util = sys.global_cpu_usage() as f64;

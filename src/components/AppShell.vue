@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
   AyuAlert,
   AyuBadge,
-  AyuIcon,
-  AyuSpinner,
+  AyuSidebarNav,
   AyuTheme,
   AyuToastViewport,
   AyuToggleGroup,
@@ -16,29 +15,54 @@ import type { ViewId } from '@/types/bench'
 import TachLogo from '@/components/TachLogo.vue'
 import UacElevationModal from '@/components/UacElevationModal.vue'
 
-interface NavItem {
+interface SidebarNavItem {
   id: ViewId
   label: string
-  icon: 'dashboard' | 'terminal' | 'widgets' | 'folder' | 'grid' | 'layers' | 'settings'
+  icon?: string
   badge?: string | number
 }
 
-interface NavSection {
+interface SidebarNavSection {
   id: string
-  label: string
-  items: NavItem[]
+  label?: string
+  items: SidebarNavItem[]
 }
 
 const { appearance, accentColor, radius, scaling, panelBackground } = useAyuTheme()
 const store = useBenchStore()
 const mobileSidebarOpen = ref(false)
 
+let endpointTimer: ReturnType<typeof setInterval> | null = null
+
 onMounted(() => {
   if (typeof window !== 'undefined' && !window.localStorage.getItem('ayu-radix-theme-config')) {
     appearance.value = 'mirage'
   }
-  void store.init()
+  void store.init().then(() => {
+    void store.checkEndpoints()
+  })
+  endpointTimer = setInterval(() => {
+    void store.checkEndpoints()
+  }, 60_000)
 })
+
+onUnmounted(() => {
+  if (endpointTimer) {
+    clearInterval(endpointTimer)
+    endpointTimer = null
+  }
+})
+
+const endpointStrip = computed(() => [
+  { key: 'ollama', label: 'Ollama', url: store.settings.ollamaEndpoint },
+  { key: 'openai', label: 'OpenAI SSE', url: store.settings.openaiEndpoint },
+  { key: 'comfyui', label: 'ComfyUI', url: store.settings.comfyuiEndpoint },
+  { key: 'presentmon', label: 'PresentMon', url: store.settings.presentmonPath },
+])
+
+function healthFor(url: string) {
+  return store.endpointHealth.find((e) => e.endpointUrl === url)
+}
 
 const themeOptions = [
   { value: 'light', label: 'Light', icon: 'sun', iconOnly: true },
@@ -46,16 +70,7 @@ const themeOptions = [
   { value: 'dark', label: 'Dark', icon: 'moon', iconOnly: true },
 ]
 
-function vendorTone(vendor: string) {
-  const v = vendor.toUpperCase()
-  if (v === 'NVIDIA') return 'success'
-  if (v === 'AMD') return 'warning'
-  if (v === 'INTEL') return 'info'
-  if (v === 'APPLE') return 'primary'
-  return 'neutral'
-}
-
-const navSections = computed<NavSection[]>(() => [
+const navSections = computed<SidebarNavSection[]>(() => [
   {
     id: 'benchmark',
     label: 'Benchmark',
@@ -65,6 +80,7 @@ const navSections = computed<NavSection[]>(() => [
         id: 'monitor',
         label: 'Run',
         icon: 'terminal',
+        badge: store.isRunActive ? 'LIVE' : undefined,
       },
       { id: 'suite', label: 'Benchmarks', icon: 'widgets', badge: store.presets.filter((p) => p.moduleType !== 'gaming').length },
       {
@@ -86,12 +102,8 @@ const navSections = computed<NavSection[]>(() => [
   },
 ])
 
-function isBuiltInIcon(icon: NavItem['icon']): boolean {
-  return icon === 'dashboard' || icon === 'widgets' || icon === 'grid' || icon === 'layers'
-}
-
-function onSelectNav(id: ViewId) {
-  store.setActiveView(id)
+function onSelectNav(item: { id: string }) {
+  store.setActiveView(item.id as ViewId)
   mobileSidebarOpen.value = false
 }
 
@@ -160,7 +172,7 @@ const phaseTone = computed(() => {
           </button>
 
           <div class="gbs-brand">
-            <TachLogo :size="18" />
+            <TachLogo :size="28" />
             <span class="gbs-brand__title">Tach</span>
             <AyuBadge
               v-if="store.runtimeMode === 'browser'"
@@ -171,16 +183,6 @@ const phaseTone = computed(() => {
               SIM
             </AyuBadge>
           </div>
-        </div>
-
-        <div v-if="store.activeProfile" class="gbs-header-center">
-          <AyuBadge
-            :tone="vendorTone(store.activeProfile.gpuVendor)"
-            variant="soft"
-            dot
-          >
-            {{ store.activeProfile.gpuVendor }}
-          </AyuBadge>
         </div>
 
         <div class="gbs-header__actions">
@@ -210,47 +212,45 @@ const phaseTone = computed(() => {
           class="gbs-sidebar"
           :class="{ 'is-open': mobileSidebarOpen }"
         >
-          <nav class="gbs-sidebar-nav" aria-label="Primary navigation">
-            <div v-for="section in navSections" :key="section.id" class="gbs-nav-section">
-              <div class="gbs-nav-section__label">{{ section.label }}</div>
-              <button
-                v-for="item in section.items"
-                :key="item.id"
-                type="button"
-                class="gbs-nav-item ayu-sidenav__item"
-                :class="{ 'is-active': store.activeView === item.id }"
-                :aria-current="store.activeView === item.id ? 'page' : undefined"
-                @click="onSelectNav(item.id)"
-              >
-                <span class="gbs-nav-item__icon" aria-hidden="true">
-                  <AyuIcon v-if="isBuiltInIcon(item.icon)" :name="item.icon" size="sm" />
-                  <svg v-else-if="item.icon === 'terminal'" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <polyline points="4 17 10 11 4 5" />
-                    <line x1="12" x2="20" y1="19" y2="19" />
-                  </svg>
-                  <svg v-else-if="item.icon === 'folder'" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
-                  </svg>
-                  <svg v-else-if="item.icon === 'settings'" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
-                    <circle cx="12" cy="12" r="3" />
-                  </svg>
-                </span>
-                <span class="gbs-nav-item__label">{{ item.label }}</span>
-                <AyuSpinner v-if="item.id === 'monitor' && store.isRunActive" size="sm" class="gbs-nav-item__spinner" />
-                <span v-else-if="item.badge !== undefined" class="gbs-nav-item__badge tabular-nums">
-                  {{ item.badge }}
-                </span>
-              </button>
-            </div>
-          </nav>
+          <AyuSidebarNav
+            :sections="navSections"
+            :model-value="store.activeView"
+            aria-label="Primary navigation"
+            floating
+            @select="onSelectNav"
+          >
+            <template #footer>
+              <div class="gbs-sidebar-foot-stack">
+                <div class="gbs-sidebar-foot">
+                  <div class="gbs-sidebar-foot__label">{{ store.activeProfile?.label ?? 'Active Card' }}</div>
+                  <div class="gbs-sidebar-foot__meta tabular-nums">
+                    <span>{{ activeCardMeta }}</span>
+                  </div>
+                </div>
 
-          <div class="gbs-sidebar-foot">
-            <div class="gbs-sidebar-foot__label">{{ store.activeProfile?.label ?? 'Active Card' }}</div>
-            <div class="gbs-sidebar-foot__meta tabular-nums">
-              <span>{{ activeCardMeta }}</span>
-            </div>
-          </div>
+                <div class="gbs-sidebar-foot" aria-label="Local endpoints status">
+                  <div class="gbs-sidebar-foot__heading">Endpoints</div>
+                  <div class="gbs-sidebar-endpoints">
+                    <div
+                      v-for="ep in endpointStrip"
+                      :key="ep.key"
+                      class="gbs-sidebar-ep"
+                      :title="ep.url"
+                    >
+                      <AyuBadge
+                        :tone="healthFor(ep.url)?.reachable ? 'success' : 'neutral'"
+                        variant="soft"
+                        dot
+                        mono
+                      >
+                        {{ ep.label }}
+                      </AyuBadge>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </template>
+          </AyuSidebarNav>
         </aside>
 
         <main class="gbs-shell__main">
@@ -346,110 +346,10 @@ const phaseTone = computed(() => {
 .gbs-sidebar {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: var(--space-4);
   width: 228px;
   flex-shrink: 0;
   min-height: 0;
-  padding: var(--space-3);
-  background-color: color-mix(in srgb, var(--bg-elevated) 94%, transparent);
-  backdrop-filter: blur(12px);
-  border: var(--border-width-thin) solid var(--border-default);
-  border-radius: var(--radius-4);
-  box-shadow: var(--shadow-2);
-  overflow-y: auto;
   z-index: var(--z-sticky);
-}
-
-.gbs-sidebar-nav {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
-.gbs-nav-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.gbs-nav-section__label {
-  padding: 0 var(--space-2) var(--space-1);
-  font-family: var(--font-code);
-  font-size: 11px;
-  font-weight: var(--font-weight-semibold);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-muted);
-}
-
-.gbs-nav-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
-  padding: var(--space-2) var(--space-2);
-  border: var(--border-width-thin) solid transparent;
-  border-radius: var(--radius-3);
-  background: transparent;
-  color: var(--text-primary);
-  font-family: var(--font-label);
-  font-size: var(--text-label-md);
-  font-weight: var(--font-weight-medium);
-  text-align: left;
-  cursor: pointer;
-  transition: background-color var(--duration-hover) ease, color var(--duration-hover) ease;
-}
-
-.gbs-nav-item:hover {
-  background-color: var(--bg-hover);
-  color: var(--text-strong);
-}
-
-.gbs-nav-item:focus-visible {
-  outline: 2px solid var(--accent-secondary);
-  outline-offset: -2px;
-}
-
-.gbs-nav-item.is-active {
-  background-color: var(--accent-primary-soft);
-  color: var(--text-strong);
-  font-weight: var(--font-weight-semibold);
-}
-
-.gbs-nav-item__icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  color: var(--text-muted);
-  flex-shrink: 0;
-}
-
-.gbs-nav-item.is-active .gbs-nav-item__icon {
-  color: var(--accent-text);
-}
-
-.gbs-nav-item__label {
-  flex: 1 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.gbs-nav-item__spinner {
-  flex-shrink: 0;
-  margin-inline-start: auto;
-}
-
-.gbs-nav-item__badge {
-  font-family: var(--font-code);
-  font-size: 11px;
-  color: var(--text-muted);
-  padding: 1px var(--space-1);
-  border-radius: var(--radius-2);
-  background-color: var(--bg-panel);
 }
 
 .gbs-shell__main {
@@ -478,12 +378,6 @@ const phaseTone = computed(() => {
   font-weight: var(--font-weight-bold);
   color: var(--text-strong);
   letter-spacing: -0.02em;
-}
-
-.gbs-header-center {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
 }
 
 .gbs-profile-switcher {
@@ -516,6 +410,12 @@ const phaseTone = computed(() => {
   cursor: pointer;
 }
 
+.gbs-sidebar-foot-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
 .gbs-sidebar-foot {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-3);
@@ -524,6 +424,27 @@ const phaseTone = computed(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-0-5);
+}
+
+.gbs-sidebar-foot__heading {
+  font-family: var(--font-code);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  margin-bottom: var(--space-1);
+}
+
+.gbs-sidebar-endpoints {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.gbs-sidebar-ep {
+  display: flex;
+  align-items: center;
+  min-width: 0;
 }
 
 .gbs-sidebar-foot__label {
@@ -590,10 +511,6 @@ const phaseTone = computed(() => {
     display: inline-flex;
   }
 
-  .gbs-header-center {
-    display: none;
-  }
-
   .gbs-sidebar {
     position: fixed;
     inset-block: var(--space-3);
@@ -603,7 +520,6 @@ const phaseTone = computed(() => {
     z-index: var(--z-modal);
     transform: translateX(calc(-100% - var(--space-4)));
     transition: transform var(--duration-surface-enter) var(--ease-out-expo);
-    box-shadow: var(--shadow-3);
   }
 
   .gbs-sidebar.is-open {

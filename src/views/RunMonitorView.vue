@@ -79,7 +79,7 @@ const llmColumns: TableColumn[] = [
 
 const llmRows = computed<TableRow[]>(() =>
   store.presets
-    .filter((p) => p.moduleType === 'llm')
+    .filter((p) => p.moduleType === 'llm' && !p.isArchived)
     .map((p) => {
       const cfg = parseConfig(p)
       return {
@@ -104,7 +104,7 @@ const imgColumns: TableColumn[] = [
 
 const imgRows = computed<TableRow[]>(() =>
   store.presets
-    .filter((p) => p.moduleType === 'comfyui')
+    .filter((p) => p.moduleType === 'comfyui' && !p.isArchived)
     .map((p) => {
       const cfg = parseConfig(p)
       return {

@@ -1,4 +1,4 @@
-use crate::models::{EndpointHealth, LlmRunRequest, LlmSample};
+use crate::models::{EndpointHealth, LlmRunRequest, LlmSample, OllamaPullProgress};
 use crate::network::validate_local_endpoint;
 use crate::stats::percentile;
 use futures_util::StreamExt;
@@ -58,14 +58,14 @@ pub async fn check_llm_endpoint(base_url: &str, endpoint_type: &str) -> Endpoint
             let mut models = Vec::new();
             if endpoint_type == "ollama" {
                 if let Some(arr) = body.get("models").and_then(|v| v.as_array()) {
-                    for m in arr.iter().take(12) {
+                    for m in arr {
                         if let Some(name) = m.get("name").and_then(|v| v.as_str()) {
                             models.push(name.to_string());
                         }
                     }
                 }
             } else if let Some(arr) = body.get("data").and_then(|v| v.as_array()) {
-                for m in arr.iter().take(12) {
+                for m in arr {
                     if let Some(id) = m.get("id").and_then(|v| v.as_str()) {
                         models.push(id.to_string());
                     }
@@ -105,6 +105,86 @@ fn is_oom_text(text: &str) -> bool {
         || lower.contains("cuda oom")
         || lower.contains("rocm") && lower.contains("oom")
         || lower.contains("failed_oom")
+}
+
+/// Pulls a model from the Ollama registry using POST /api/pull with streaming NDJSON progress.
+pub async fn pull_ollama_model<F>(
+    endpoint_url: &str,
+    model_name: &str,
+    mut on_progress: F,
+) -> Result<String, String>
+where
+    F: FnMut(OllamaPullProgress) + Send,
+{
+    validate_local_endpoint(endpoint_url)?;
+    let trimmed_model = model_name.trim();
+    if trimmed_model.is_empty() {
+        return Err("Model name cannot be empty.".to_string());
+    }
+
+    let base = endpoint_url.trim_end_matches('/');
+    let url = format!("{base}/api/pull");
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(600))
+        .build()
+        .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
+
+    let response = client
+        .post(&url)
+        .json(&json!({ "name": trimmed_model, "stream": true }))
+        .send()
+        .await
+        .map_err(|e| format!("Failed to reach Ollama at {base}: {e}"))?;
+
+    if !response.status().is_success() {
+        let status = response.status();
+        let body = response.text().await.unwrap_or_default();
+        return Err(format!("Ollama pull returned HTTP {status}: {body}"));
+    }
+
+    let mut stream = response.bytes_stream();
+    let mut buffer = String::new();
+    let mut last_status = String::from("starting");
+
+    while let Some(item) = stream.next().await {
+        let bytes = item.map_err(|e| format!("Ollama pull stream error: {e}"))?;
+        buffer.push_str(&String::from_utf8_lossy(&bytes));
+
+        while let Some(newline_pos) = buffer.find('\n') {
+            let line = buffer[..newline_pos].trim().to_string();
+            buffer.drain(..=newline_pos);
+            if line.is_empty() {
+                continue;
+            }
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) {
+                if let Some(err) = val.get("error").and_then(|v| v.as_str()) {
+                    return Err(format!("Ollama pull failed: {err}"));
+                }
+                let status = val
+                    .get("status")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("downloading")
+                    .to_string();
+                let completed = val.get("completed").and_then(|v| v.as_u64());
+                let total = val.get("total").and_then(|v| v.as_u64());
+                let pct = match (completed, total) {
+                    (Some(c), Some(t)) if t > 0 => Some(((c as f64 / t as f64) * 1000.0).round() / 10.0),
+                    _ => None,
+                };
+                last_status = status.clone();
+                on_progress(OllamaPullProgress {
+                    model_name: trimmed_model.to_string(),
+                    status,
+                    completed,
+                    total,
+                    pct,
+                });
+            }
+        }
+    }
+
+    Ok(format!("Pulled '{trimmed_model}' ({last_status})"))
 }
 
 /// Runs a streaming LLM benchmark iteration against OpenAI SSE or Ollama NDJSON endpoints

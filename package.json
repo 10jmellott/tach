@@ -1,5 +1,5 @@
 {
-  "name": "gpu-bench-studio",
+  "name": "tach",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -13,7 +13,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "@10jmellott/ayu-radix": "^2.0.1",
+    "@10jmellott/ayu-radix": "4.1.0",
     "@tauri-apps/api": "^2.13.0",
     "vue": "^3.5.48"
   },

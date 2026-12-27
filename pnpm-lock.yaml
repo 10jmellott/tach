@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@10jmellott/ayu-radix':
-        specifier: ^2.0.1
-        version: 2.0.1(vue@3.5.48(typescript@5.9.3))
+        specifier: 4.1.0
+        version: 4.1.0(vue@3.5.48(typescript@5.9.3))
       '@tauri-apps/api':
         specifier: ^2.13.0
         version: 2.13.0
@@ -48,8 +48,8 @@ importers:
 
 packages:
 
-  '@10jmellott/ayu-radix@2.0.1':
-    resolution: {integrity: sha512-3Xx1E7U/BySiR4Xp8Hxc9V0DJSb5lqSXQjjmH7+xTMsN9jcZMLNWZPp9mqIOqb8rGGr/5K+xv4mPrjxwuPmG5Q==, tarball: https://npm.pkg.github.com/download/@10jmellott/ayu-radix/2.0.1/60e32de61df1a511ecd8ebbecb6194c5af959520}
+  '@10jmellott/ayu-radix@4.1.0':
+    resolution: {integrity: sha512-JqkYOK45xThTymNJxvEh2pl1okHg1Uj5dUGYjRC8nYzGyaAJ47z8jC4SrqRKAnXcMS8y4svSNDxhtBroWo0y+Q==, tarball: https://npm.pkg.github.com/download/@10jmellott/ayu-radix/4.1.0/7a5a76b0ef450ccf90ab7357b10c37bdc3fb80e3}
     peerDependencies:
       vue: ^3.4.0
 
@@ -924,7 +924,7 @@ packages:
 
 snapshots:
 
-  '@10jmellott/ayu-radix@2.0.1(vue@3.5.48(typescript@5.9.3))':
+  '@10jmellott/ayu-radix@4.1.0(vue@3.5.48(typescript@5.9.3))':
     dependencies:
       vue: 3.5.48(typescript@5.9.3)
 

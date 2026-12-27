@@ -115,6 +115,7 @@ export interface SuitePreset {
   presetName: string
   configJson: string
   isLocked: boolean
+  isArchived: boolean
   schemaVersion: number
 }
 
@@ -288,6 +289,42 @@ export interface EndpointHealth {
   latencyMs: number | null
   details: string
   modelsOrStats: string[]
+}
+
+export interface OllamaPullProgress {
+  modelName: string
+  status: string
+  completed: number | null
+  total: number | null
+  pct: number | null
+}
+
+export interface ComfyWorkflowCheckInput {
+  id: string
+  workflowJson: string
+}
+
+export interface ComfyMissingModel {
+  nodeId: string
+  classType: string
+  inputName: string
+  modelName: string
+}
+
+export type ComfyValidationStatus =
+  | 'valid'
+  | 'missing_models'
+  | 'missing_nodes'
+  | 'no_workflow'
+  | 'invalid_json'
+  | 'unreachable'
+
+export interface ComfyWorkflowValidation {
+  id: string
+  status: ComfyValidationStatus
+  missingModels: ComfyMissingModel[]
+  missingNodes: string[]
+  details: string
 }
 
 export interface PresetComparisonRow {

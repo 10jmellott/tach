@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import {
   AyuBadge,
   AyuButton,
+  AyuCallout,
   AyuCard,
   AyuDialog,
   AyuIcon,
   AyuInput,
+  AyuProgress,
   AyuSelect,
+  AyuSwitch,
   AyuTable,
   AyuTabs,
   useToast,
@@ -15,7 +18,8 @@ import {
 import type { TableColumn, TableRow } from '@10jmellott/ayu-radix/components/Table.vue'
 import type { TabItem } from '@10jmellott/ayu-radix/components/Tabs.vue'
 import { useBenchStore } from '@/composables/useBenchStore'
-import type { SuitePreset } from '@/types/bench'
+import { bridge } from '@/services/tauriBridge'
+import type { ComfyWorkflowValidation, OllamaPullProgress, SuitePreset } from '@/types/bench'
 
 const store = useBenchStore()
 const toast = useToast()
@@ -26,10 +30,46 @@ const testType = ref('ollama')
 const testResult = ref('')
 const testing = ref(false)
 
+const ollamaReachable = ref(false)
+const ollamaModels = ref<string[]>([])
+const loadingModels = ref(false)
+
+const pullingModel = ref<string | null>(null)
+const pullProgress = ref<OllamaPullProgress | null>(null)
+let unlistenPull: (() => void) | null = null
+
+const comfyValidations = ref<Record<string, ComfyWorkflowValidation>>({})
+const validatingComfy = ref(false)
+const dialogComfyValidation = ref<ComfyWorkflowValidation | null>(null)
+
 const editorOpen = ref(false)
 const editingBenchmark = ref<SuitePreset | null>(null)
+const creatingModuleType = ref<'llm' | 'comfyui' | null>(null)
+const newPresetName = ref('')
+const showArchived = ref(false)
 const workflowInputRef = ref<HTMLInputElement | null>(null)
 const importedVars = ref<string[]>([])
+
+const activeDialogModule = computed<'llm' | 'comfyui' | null>(() => {
+  if (creatingModuleType.value) return creatingModuleType.value
+  const mt = editingBenchmark.value?.moduleType
+  return mt === 'llm' || mt === 'comfyui' ? mt : null
+})
+
+const editingHasRuns = computed(() => {
+  const b = editingBenchmark.value
+  if (!b) return false
+  return b.isLocked || store.runs.some((r) => r.presetId === b.id)
+})
+
+function isComfyRunAvailable(validation: ComfyWorkflowValidation | null): boolean {
+  if (!validation) return true
+  return (
+    validation.status !== 'missing_models' &&
+    validation.status !== 'missing_nodes' &&
+    validation.status !== 'invalid_json'
+  )
+}
 
 const BUILT_IN_PROMPTS: { id: string; label: string; targetInputTokens: number; maxTokens: number; numCtx: number; prompt: string }[] = [
   {
@@ -89,8 +129,18 @@ const imgForm = reactive({
   workflowJson: '',
 })
 
-const llmBenchmarks = computed(() => store.presets.filter((p) => p.moduleType === 'llm'))
-const imgBenchmarks = computed(() => store.presets.filter((p) => p.moduleType === 'comfyui'))
+const llmBenchmarks = computed(() =>
+  store.presets.filter((p) => p.moduleType === 'llm' && (showArchived.value || !p.isArchived))
+)
+const imgBenchmarks = computed(() =>
+  store.presets.filter((p) => p.moduleType === 'comfyui' && (showArchived.value || !p.isArchived))
+)
+const archivedLlmCount = computed(() =>
+  store.presets.filter((p) => p.moduleType === 'llm' && p.isArchived).length
+)
+const archivedImgCount = computed(() =>
+  store.presets.filter((p) => p.moduleType === 'comfyui' && p.isArchived).length
+)
 
 const tabs = computed<TabItem[]>(() => [
   { id: 'llm', label: 'LLM Benchmarks', icon: 'code', badge: llmBenchmarks.value.length },
@@ -106,9 +156,44 @@ function parseCfg(json: string): Record<string, unknown> {
   }
 }
 
+function normalizeOllamaModel(name: string): string {
+  const trimmed = name.trim().toLowerCase()
+  if (!trimmed) return ''
+  return trimmed.includes(':') ? trimmed : `${trimmed}:latest`
+}
+
+function isOllamaModelInstalled(modelName: string): boolean {
+  const target = normalizeOllamaModel(modelName)
+  if (!target) return false
+  return ollamaModels.value.some((m) => normalizeOllamaModel(m) === target)
+}
+
+const ollamaModelOptions = computed(() => {
+  const opts = ollamaModels.value.map((m) => ({ value: m, label: m }))
+  const current = llmForm.modelName.trim()
+  if (current && !isOllamaModelInstalled(current)) {
+    opts.unshift({
+      value: current,
+      label: ollamaReachable.value ? `${current} (not installed)` : current,
+    })
+  }
+  if (opts.length === 0) {
+    return [{ value: '', label: ollamaReachable.value ? 'No models installed in Ollama' : 'Ollama offline — click Refresh' }]
+  }
+  return opts
+})
+
+const llmFormModelMissing = computed(() => {
+  if (llmForm.endpointType !== 'ollama' || !ollamaReachable.value) return false
+  const current = llmForm.modelName.trim()
+  if (!current) return false
+  return !isOllamaModelInstalled(current)
+})
+
 const llmCols: TableColumn[] = [
   { key: 'name', label: 'Benchmark' },
   { key: 'model', label: 'Model', mono: true },
+  { key: 'status', label: 'Status' },
   { key: 'context', label: 'Context', mono: true },
   { key: 'inputTokens', label: 'Input Tokens', mono: true },
   { key: 'maxTokens', label: 'Max Output', mono: true },
@@ -119,15 +204,25 @@ const llmCols: TableColumn[] = [
 const llmRows = computed<TableRow[]>(() =>
   llmBenchmarks.value.map((p) => {
     const c = parseCfg(p.configJson)
+    const endpoint = c.endpointType ? String(c.endpointType) : '-'
+    const model = c.modelName ? String(c.modelName) : ''
+    let validationStatus: 'ready' | 'missing' | 'offline' | 'na' = 'na'
+    if (endpoint === 'ollama') {
+      if (!ollamaReachable.value) validationStatus = 'offline'
+      else if (!model || !isOllamaModelInstalled(model)) validationStatus = 'missing'
+      else validationStatus = 'ready'
+    }
     return {
       id: p.id,
       name: p.presetName,
-      model: c.modelName ? String(c.modelName) : '-',
+      model: model || '-',
+      validationStatus,
       context: c.numCtx ? String(c.numCtx) : '-',
       inputTokens: c.targetInputTokens ? String(c.targetInputTokens) : '-',
       maxTokens: c.maxTokens ? String(c.maxTokens) : '-',
-      endpoint: c.endpointType ? String(c.endpointType) : '-',
+      endpoint,
       isLocked: p.isLocked,
+      isArchived: p.isArchived,
       raw: p,
     }
   })
@@ -135,6 +230,7 @@ const llmRows = computed<TableRow[]>(() =>
 
 const imgCols: TableColumn[] = [
   { key: 'name', label: 'Benchmark' },
+  { key: 'status', label: 'Status' },
   { key: 'size', label: 'Size', mono: true },
   { key: 'steps', label: 'Steps', mono: true },
   { key: 'batch', label: 'Batch', mono: true },
@@ -145,22 +241,156 @@ const imgCols: TableColumn[] = [
 const imgRows = computed<TableRow[]>(() =>
   imgBenchmarks.value.map((p) => {
     const c = parseCfg(p.configJson)
+    const validation = comfyValidations.value[p.id] ?? null
     return {
       id: p.id,
       name: p.presetName,
+      validation,
       size: c.resolution ? String(c.resolution) : '-',
       steps: c.steps ? String(c.steps) : '-',
       batch: c.batchSize ? String(c.batchSize) : '1',
       sampler: c.sampler ? String(c.sampler) : '-',
       isLocked: p.isLocked,
+      isArchived: p.isArchived,
       raw: p,
     }
   })
 )
 
+async function refreshOllamaModels() {
+  loadingModels.value = true
+  try {
+    const res = await store.testSingleEndpoint(store.settings.ollamaEndpoint, 'ollama')
+    ollamaReachable.value = res.reachable
+    ollamaModels.value = res.modelsOrStats
+  } finally {
+    loadingModels.value = false
+  }
+}
+
+async function pullModel(modelName: string) {
+  const target = modelName.trim()
+  if (!target || pullingModel.value) return
+  pullingModel.value = target
+  pullProgress.value = { modelName: target, status: 'Starting pull…', completed: null, total: null, pct: null }
+  try {
+    const msg = await bridge.pullOllamaModel(store.settings.ollamaEndpoint, target)
+    toast.push({
+      title: 'Ollama model pulled',
+      description: msg,
+      variant: 'success',
+    })
+    await refreshOllamaModels()
+  } catch (err) {
+    toast.push({
+      title: 'Failed to pull model',
+      description: err instanceof Error ? err.message : String(err),
+      variant: 'error',
+    })
+  } finally {
+    pullingModel.value = null
+    pullProgress.value = null
+  }
+}
+
+function getComfyWorkflowJsonFromConfig(cfg: Record<string, unknown>): string {
+  if (typeof cfg.workflowJson === 'string') return cfg.workflowJson
+  if (cfg.workflow && typeof cfg.workflow === 'object') {
+    const str = JSON.stringify(cfg.workflow)
+    return str === '{}' ? '' : str
+  }
+  return ''
+}
+
+async function validateAllComfyBenchmarks() {
+  validatingComfy.value = true
+  try {
+    const payload = imgBenchmarks.value.map((p) => ({
+      id: p.id,
+      workflowJson: getComfyWorkflowJsonFromConfig(parseCfg(p.configJson)),
+    }))
+    const results = await bridge.validateComfyUiWorkflows(store.settings.comfyuiEndpoint, payload)
+    const map: Record<string, ComfyWorkflowValidation> = {}
+    for (const r of results) map[r.id] = r
+    comfyValidations.value = map
+  } finally {
+    validatingComfy.value = false
+  }
+}
+
+async function validateDialogComfyWorkflow() {
+  const b = editingBenchmark.value
+  if (!b) return
+  validatingComfy.value = true
+  try {
+    const results = await bridge.validateComfyUiWorkflows(store.settings.comfyuiEndpoint, [
+      { id: b.id, workflowJson: imgForm.workflowJson },
+    ])
+    const res = results[0] ?? null
+    dialogComfyValidation.value = res
+    if (res) {
+      comfyValidations.value = { ...comfyValidations.value, [b.id]: res }
+    }
+  } finally {
+    validatingComfy.value = false
+  }
+}
+
+onMounted(async () => {
+  unlistenPull = await bridge.onOllamaPullProgress((progress) => {
+    if (pullingModel.value && progress.modelName === pullingModel.value) {
+      pullProgress.value = progress
+    }
+  })
+  void refreshOllamaModels()
+  void validateAllComfyBenchmarks()
+})
+
+onUnmounted(() => {
+  unlistenPull?.()
+  unlistenPull = null
+})
+
+function openCreator(moduleType: 'llm' | 'comfyui') {
+  editingBenchmark.value = null
+  creatingModuleType.value = moduleType
+  newPresetName.value = ''
+  importedVars.value = []
+  dialogComfyValidation.value = null
+  if (moduleType === 'llm') {
+    Object.assign(llmForm, {
+      modelName: ollamaModels.value[0] ?? '',
+      endpointType: 'ollama',
+      numCtx: '4096',
+      targetInputTokens: '400',
+      maxTokens: '512',
+      temperature: '0.0',
+      seed: '42',
+      prompt: BUILT_IN_PROMPTS[0]?.prompt ?? '',
+    })
+    if (!ollamaReachable.value) void refreshOllamaModels()
+  } else {
+    Object.assign(imgForm, {
+      resolution: '1024x1024',
+      steps: '8',
+      batchSize: '1',
+      sampler: 'Euler',
+      cfg: '1.0',
+      seed: '42',
+      modelName: '',
+      prompt: '',
+      workflowJson: '',
+    })
+  }
+  editorOpen.value = true
+}
+
 function openEditor(preset: SuitePreset) {
+  creatingModuleType.value = null
+  newPresetName.value = preset.presetName
   editingBenchmark.value = preset
   importedVars.value = []
+  dialogComfyValidation.value = null
   const c = parseCfg(preset.configJson)
   if (preset.moduleType === 'llm') {
     Object.assign(llmForm, {
@@ -173,6 +403,9 @@ function openEditor(preset: SuitePreset) {
       seed: c.seed != null ? String(c.seed) : '42',
       prompt: c.prompt ? String(c.prompt) : '',
     })
+    if (!ollamaReachable.value && llmForm.endpointType === 'ollama') {
+      void refreshOllamaModels()
+    }
   } else {
     Object.assign(imgForm, {
       resolution: c.resolution ? String(c.resolution) : '1024x1024',
@@ -183,8 +416,9 @@ function openEditor(preset: SuitePreset) {
       seed: c.seed != null ? String(c.seed) : '42',
       modelName: c.modelName ? String(c.modelName) : '',
       prompt: c.prompt ? String(c.prompt) : '',
-      workflowJson: c.workflowJson ? String(c.workflowJson) : '',
+      workflowJson: getComfyWorkflowJsonFromConfig(c),
     })
+    dialogComfyValidation.value = comfyValidations.value[preset.id] ?? null
   }
   editorOpen.value = true
 }
@@ -278,6 +512,7 @@ async function onWorkflowFileSelected(event: Event) {
         : 'Workflow JSON loaded (no standard sampler/size nodes detected).',
       variant: 'success',
     })
+    await validateDialogComfyWorkflow()
   } catch (err) {
     toast.push({
       title: 'Invalid workflow JSON',
@@ -289,14 +524,54 @@ async function onWorkflowFileSelected(event: Event) {
   }
 }
 
+async function toggleArchivePreset(preset: SuitePreset) {
+  const next = !preset.isArchived
+  try {
+    const updated = await store.setPresetArchived(preset.id, next)
+    if (editingBenchmark.value?.id === updated.id) {
+      editingBenchmark.value = updated
+    }
+    editorOpen.value = false
+    toast.push({
+      title: next ? 'Benchmark archived' : 'Benchmark restored',
+      description: `${preset.presetName} ${next ? 'moved to archive (hidden from Run).' : 'restored to active list.'}`,
+      variant: 'info',
+    })
+  } catch (err) {
+    toast.push({
+      title: next ? 'Archive failed' : 'Restore failed',
+      description: err instanceof Error ? err.message : String(err),
+      variant: 'error',
+    })
+  }
+}
+
+async function removePreset(preset: SuitePreset) {
+  try {
+    await store.deletePreset(preset.id)
+    editorOpen.value = false
+    editingBenchmark.value = null
+    toast.push({
+      title: 'Benchmark removed',
+      description: `Removed '${preset.presetName}'.`,
+      variant: 'info',
+    })
+  } catch (err) {
+    toast.push({
+      title: 'Remove blocked',
+      description: err instanceof Error ? err.message : String(err),
+      variant: 'warning',
+    })
+  }
+}
+
 async function saveBenchmark() {
-  const b = editingBenchmark.value
-  if (!b) return
-  const existing = parseCfg(b.configJson)
-  const nextCfg =
-    b.moduleType === 'llm'
+  const moduleType = activeDialogModule.value
+  if (!moduleType) return
+
+  const cfgObj =
+    moduleType === 'llm'
       ? {
-          ...existing,
           modelName: llmForm.modelName.trim(),
           endpointType: llmForm.endpointType,
           numCtx: Number(llmForm.numCtx) || 4096,
@@ -307,7 +582,6 @@ async function saveBenchmark() {
           prompt: llmForm.prompt,
         }
       : {
-          ...existing,
           resolution: imgForm.resolution.trim() || '1024x1024',
           steps: Number(imgForm.steps) || 8,
           batchSize: Number(imgForm.batchSize) || 1,
@@ -318,6 +592,41 @@ async function saveBenchmark() {
           prompt: imgForm.prompt,
           workflowJson: imgForm.workflowJson,
         }
+
+  if (creatingModuleType.value) {
+    const trimmedName = newPresetName.value.trim()
+    if (!trimmedName) {
+      toast.push({
+        title: 'Missing name',
+        description: 'Enter a benchmark name before creating.',
+        variant: 'warning',
+      })
+      return
+    }
+    try {
+      await store.createPreset(moduleType, trimmedName, JSON.stringify(cfgObj, null, 2))
+      editorOpen.value = false
+      creatingModuleType.value = null
+      toast.push({
+        title: 'Benchmark created',
+        description: `${trimmedName} added.`,
+        variant: 'success',
+      })
+      if (moduleType === 'comfyui') void validateAllComfyBenchmarks()
+    } catch (err) {
+      toast.push({
+        title: 'Create failed',
+        description: err instanceof Error ? err.message : String(err),
+        variant: 'error',
+      })
+    }
+    return
+  }
+
+  const b = editingBenchmark.value
+  if (!b) return
+  const existing = parseCfg(b.configJson)
+  const nextCfg = { ...existing, ...cfgObj }
 
   try {
     await store.updatePresetConfig(b.id, JSON.stringify(nextCfg, null, 2))
@@ -344,6 +653,10 @@ async function pingEndpoint() {
     testResult.value = res.reachable
       ? `Online (${res.latencyMs ?? 0} ms) — ${res.details}`
       : res.details
+    if (testType.value === 'ollama') {
+      ollamaReachable.value = res.reachable
+      ollamaModels.value = res.modelsOrStats
+    }
   } finally {
     testing.value = false
   }
@@ -388,6 +701,7 @@ async function pingEndpoint() {
                 style="flex: 1; min-width: 240px"
               />
               <AyuButton variant="secondary" :loading="testing" @click="pingEndpoint">
+                <AyuIcon name="search" size="sm" />
                 Test Connection
               </AyuButton>
             </div>
@@ -400,18 +714,95 @@ async function pingEndpoint() {
                 <h2 class="gbs-section-title">LLM Benchmarks</h2>
                 <p class="gbs-muted-sm">Measures prompt processing, time to first token, and token generation rate.</p>
               </div>
+              <div class="gbs-actions">
+                <AyuSwitch
+                  v-if="archivedLlmCount > 0 || showArchived"
+                  v-model="showArchived"
+                  :label="`Show archived (${archivedLlmCount})`"
+                />
+                <AyuButton
+                  size="sm"
+                  variant="secondary"
+                  :loading="loadingModels"
+                  @click="refreshOllamaModels"
+                >
+                  <AyuIcon name="refresh" size="sm" />
+                  Refresh Ollama Models
+                </AyuButton>
+                <AyuButton
+                  size="sm"
+                  variant="primary"
+                  @click="openCreator('llm')"
+                >
+                  <AyuIcon name="sparkles" size="sm" />
+                  Add LLM Benchmark
+                </AyuButton>
+              </div>
             </div>
-            <AyuTable :columns="llmCols" :rows="llmRows" compact striped>
+            <AyuTable
+              :columns="llmCols"
+              :rows="llmRows"
+              compact
+              striped
+              interactive
+              @row-click="openEditor($event.raw as SuitePreset)"
+            >
+              <template #cell-name="{ row }">
+                <div class="gbs-name-cell">
+                  <button
+                    type="button"
+                    class="gbs-row-link"
+                    @click.stop="openEditor(row.raw as SuitePreset)"
+                  >
+                    {{ row.name }}
+                  </button>
+                  <AyuBadge v-if="row.isArchived" tone="neutral" variant="soft">Archived</AyuBadge>
+                </div>
+              </template>
+              <template #cell-status="{ row }">
+                <AyuBadge
+                  v-if="row.validationStatus === 'ready'"
+                  tone="success"
+                  variant="soft"
+                >
+                  Ready
+                </AyuBadge>
+                <AyuBadge
+                  v-else-if="row.validationStatus === 'missing'"
+                  tone="warning"
+                  variant="soft"
+                >
+                  Missing model
+                </AyuBadge>
+                <AyuBadge
+                  v-else-if="row.validationStatus === 'offline'"
+                  tone="neutral"
+                  variant="soft"
+                >
+                  Offline
+                </AyuBadge>
+                <span v-else class="gbs-muted-sm">-</span>
+              </template>
               <template #cell-actions="{ row }">
                 <div class="gbs-actions">
-                  <AyuButton size="sm" variant="ghost" @click="openEditor(row.raw as SuitePreset)">
-                    Configure
+                  <AyuButton
+                    v-if="row.validationStatus === 'missing' && row.model !== '-'"
+                    size="sm"
+                    variant="destructive"
+                    :loading="pullingModel === String(row.model)"
+                    :disabled="Boolean(pullingModel)"
+                    @click.stop="pullModel(String(row.model))"
+                  >
+                    <AyuIcon name="inbox" size="sm" />
+                    Pull
                   </AyuButton>
                   <AyuButton
+                    v-if="!row.isArchived && row.validationStatus !== 'missing'"
                     size="sm"
                     variant="soft"
-                    @click="() => { store.selectedPresetId = row.id; store.setActiveView('monitor') }"
+                    @click.stop="() => { store.selectedPresetId = row.id; store.setActiveView('monitor') }"
                   >
+                    <AyuIcon name="terminal" size="sm" />
                     Run
                   </AyuButton>
                 </div>
@@ -427,20 +818,111 @@ async function pingEndpoint() {
             <div class="gbs-card-head">
               <div>
                 <h2 class="gbs-section-title">Image Generation Benchmarks (ComfyUI)</h2>
-                <p class="gbs-muted-sm">Measures generation time, iterations per second, and peak VRAM. Import a ComfyUI API JSON to auto-capture its parameters.</p>
+                <p class="gbs-muted-sm">Measures generation time, iterations per second, and peak VRAM. Import a ComfyUI API JSON to auto-capture its parameters and verify required models.</p>
+              </div>
+              <div class="gbs-actions">
+                <AyuSwitch
+                  v-if="archivedImgCount > 0 || showArchived"
+                  v-model="showArchived"
+                  :label="`Show archived (${archivedImgCount})`"
+                />
+                <AyuButton
+                  size="sm"
+                  variant="secondary"
+                  :loading="validatingComfy"
+                  @click="validateAllComfyBenchmarks"
+                >
+                  <AyuIcon name="refresh" size="sm" />
+                  Validate Models
+                </AyuButton>
+                <AyuButton
+                  size="sm"
+                  variant="primary"
+                  @click="openCreator('comfyui')"
+                >
+                  <AyuIcon name="layers" size="sm" />
+                  Add Image Benchmark
+                </AyuButton>
               </div>
             </div>
-            <AyuTable :columns="imgCols" :rows="imgRows" compact striped>
+            <AyuTable
+              :columns="imgCols"
+              :rows="imgRows"
+              compact
+              striped
+              interactive
+              @row-click="openEditor($event.raw as SuitePreset)"
+            >
+              <template #cell-name="{ row }">
+                <div class="gbs-name-cell">
+                  <button
+                    type="button"
+                    class="gbs-row-link"
+                    @click.stop="openEditor(row.raw as SuitePreset)"
+                  >
+                    {{ row.name }}
+                  </button>
+                  <AyuBadge v-if="row.isArchived" tone="neutral" variant="soft">Archived</AyuBadge>
+                </div>
+              </template>
+              <template #cell-status="{ row }">
+                <template v-if="row.validation">
+                  <AyuBadge
+                    v-if="(row.validation as ComfyWorkflowValidation).status === 'valid'"
+                    tone="success"
+                    variant="soft"
+                  >
+                    Ready
+                  </AyuBadge>
+                  <AyuBadge
+                    v-else-if="(row.validation as ComfyWorkflowValidation).status === 'missing_models'"
+                    tone="error"
+                    variant="soft"
+                    :title="(row.validation as ComfyWorkflowValidation).details"
+                  >
+                    Missing {{ (row.validation as ComfyWorkflowValidation).missingModels.length }} model(s)
+                  </AyuBadge>
+                  <AyuBadge
+                    v-else-if="(row.validation as ComfyWorkflowValidation).status === 'missing_nodes'"
+                    tone="warning"
+                    variant="soft"
+                    :title="(row.validation as ComfyWorkflowValidation).details"
+                  >
+                    Missing {{ (row.validation as ComfyWorkflowValidation).missingNodes.length }} node(s)
+                  </AyuBadge>
+                  <AyuBadge
+                    v-else-if="(row.validation as ComfyWorkflowValidation).status === 'invalid_json'"
+                    tone="error"
+                    variant="soft"
+                  >
+                    Invalid JSON
+                  </AyuBadge>
+                  <AyuBadge
+                    v-else-if="(row.validation as ComfyWorkflowValidation).status === 'no_workflow'"
+                    tone="neutral"
+                    variant="soft"
+                  >
+                    No workflow
+                  </AyuBadge>
+                  <AyuBadge
+                    v-else
+                    tone="neutral"
+                    variant="soft"
+                  >
+                    Offline
+                  </AyuBadge>
+                </template>
+                <span v-else class="gbs-muted-sm">-</span>
+              </template>
               <template #cell-actions="{ row }">
                 <div class="gbs-actions">
-                  <AyuButton size="sm" variant="ghost" @click="openEditor(row.raw as SuitePreset)">
-                    Configure
-                  </AyuButton>
                   <AyuButton
+                    v-if="!row.isArchived && isComfyRunAvailable(row.validation as ComfyWorkflowValidation | null)"
                     size="sm"
                     variant="soft"
-                    @click="() => { store.selectedPresetId = row.id; store.setActiveView('monitor') }"
+                    @click.stop="() => { store.selectedPresetId = row.id; store.setActiveView('monitor') }"
                   >
+                    <AyuIcon name="terminal" size="sm" />
                     Run
                   </AyuButton>
                 </div>
@@ -466,27 +948,42 @@ async function pingEndpoint() {
     <!-- Structured Benchmark Editor Dialog -->
     <AyuDialog
       v-model="editorOpen"
-      :title="editingBenchmark?.presetName ?? 'Configure Benchmark'"
-      :description="editingBenchmark?.isLocked ? 'This benchmark has recorded runs and is locked from modification.' : 'Adjust parameters and prompt template for this benchmark.'"
+      :title="creatingModuleType ? (creatingModuleType === 'llm' ? 'Add LLM Benchmark' : 'Add Image Benchmark') : (editingBenchmark?.presetName ?? 'Configure Benchmark')"
+      :description="creatingModuleType ? 'Create a new reusable benchmark configuration.' : (editingBenchmark?.isLocked ? 'This benchmark has recorded runs and is locked from modification. Archive it or create a new benchmark.' : 'Adjust parameters and prompt template for this benchmark.')"
     >
-      <div v-if="editingBenchmark?.moduleType === 'llm'" class="gbs-stack">
-        <div class="gbs-template-row">
-          <span class="gbs-eyebrow">Built-in Prompts</span>
-          <div class="gbs-actions">
+      <div v-if="creatingModuleType" class="gbs-stack-sm" style="margin-bottom: var(--space-3)">
+        <AyuInput
+          v-model="newPresetName"
+          label="Benchmark Name"
+          :placeholder="creatingModuleType === 'llm' ? 'e.g. Llama 3.2 — Short QA' : 'e.g. SDXL Base — 1024x1024'"
+          required
+        />
+      </div>
+
+      <div v-if="activeDialogModule === 'llm'" class="gbs-stack">
+        <div class="gbs-form-grid">
+          <div v-if="llmForm.endpointType === 'ollama'" class="gbs-model-select-row">
+            <div style="flex: 1; min-width: 0">
+              <AyuSelect
+                v-model="llmForm.modelName"
+                label="Model Name"
+                :options="ollamaModelOptions"
+                placeholder="Select Ollama model…"
+              />
+            </div>
             <AyuButton
-              v-for="tpl in BUILT_IN_PROMPTS"
-              :key="tpl.id"
+              type="button"
               size="sm"
               variant="secondary"
-              @click="applyPromptTemplate(tpl)"
+              class="gbs-model-refresh-btn"
+              :loading="loadingModels"
+              aria-label="Refresh Ollama models"
+              @click="refreshOllamaModels"
             >
-              {{ tpl.label }}
+              <AyuIcon name="refresh" size="sm" />
             </AyuButton>
           </div>
-        </div>
-
-        <div class="gbs-form-grid">
-          <AyuInput v-model="llmForm.modelName" label="Model Name" mono placeholder="e.g. gemma-4-12b-unified" />
+          <AyuInput v-else v-model="llmForm.modelName" label="Model Name" mono placeholder="e.g. gemma-4-12b-unified" />
           <AyuSelect
             v-model="llmForm.endpointType"
             label="Endpoint"
@@ -502,13 +999,70 @@ async function pingEndpoint() {
           <AyuInput v-model="llmForm.seed" label="Seed" inputmode="numeric" mono />
         </div>
 
-        <label class="gbs-textarea-field">
-          <span class="gbs-textarea-label">Prompt</span>
-          <textarea v-model="llmForm.prompt" class="gbs-textarea" rows="5" placeholder="Enter benchmark prompt…" />
-        </label>
+        <AyuCallout
+          v-if="pullingModel && pullingModel === llmForm.modelName.trim()"
+          tone="info"
+          :title="`Pulling ${pullingModel}…`"
+        >
+          <div class="gbs-stack-sm">
+            <span class="gbs-muted-sm">{{ pullProgress?.status ?? 'Downloading…' }}</span>
+            <AyuProgress
+              v-if="pullProgress?.pct != null"
+              :value="pullProgress.pct"
+              :max="100"
+            />
+          </div>
+        </AyuCallout>
+
+        <AyuCallout
+          v-else-if="llmFormModelMissing"
+          tone="warning"
+          title="Model not installed in Ollama"
+        >
+          <div class="gbs-callout-row">
+            <span>'{{ llmForm.modelName }}' was not found on your local Ollama instance.</span>
+            <AyuButton
+              type="button"
+              size="sm"
+              variant="destructive"
+              :disabled="Boolean(pullingModel)"
+              @click="pullModel(llmForm.modelName)"
+            >
+              <AyuIcon name="inbox" size="sm" />
+              Pull Model
+            </AyuButton>
+          </div>
+        </AyuCallout>
+
+        <div class="gbs-textarea-field">
+          <div class="gbs-prompt-header">
+            <label for="llm-prompt-textarea" class="gbs-textarea-label">Prompt</label>
+            <div class="gbs-actions">
+              <span class="gbs-eyebrow">Built-in Prompts</span>
+              <AyuButton
+                v-for="tpl in BUILT_IN_PROMPTS"
+                :key="tpl.id"
+                type="button"
+                size="sm"
+                variant="secondary"
+                @click="applyPromptTemplate(tpl)"
+              >
+                <AyuIcon name="fileText" size="sm" />
+                {{ tpl.label }}
+              </AyuButton>
+            </div>
+          </div>
+          <textarea
+            id="llm-prompt-textarea"
+            v-model="llmForm.prompt"
+            class="gbs-textarea"
+            rows="5"
+            placeholder="Enter benchmark prompt…"
+          />
+        </div>
       </div>
 
-      <div v-else-if="editingBenchmark?.moduleType === 'comfyui'" class="gbs-stack">
+      <div v-else-if="activeDialogModule === 'comfyui'" class="gbs-stack">
         <div class="gbs-import-row">
           <input
             ref="workflowInputRef"
@@ -517,13 +1071,57 @@ async function pingEndpoint() {
             class="gbs-hidden-file"
             @change="onWorkflowFileSelected"
           />
-          <AyuButton type="button" variant="secondary" @click="triggerWorkflowImport">
-            Import ComfyUI API JSON
-          </AyuButton>
+          <div class="gbs-actions">
+            <AyuButton type="button" variant="secondary" @click="triggerWorkflowImport">
+              <AyuIcon name="folder" size="sm" />
+              Import ComfyUI API JSON
+            </AyuButton>
+            <AyuButton
+              type="button"
+              variant="ghost"
+              :loading="validatingComfy"
+              @click="validateDialogComfyWorkflow"
+            >
+              <AyuIcon name="check" size="sm" />
+              Validate Workflow
+            </AyuButton>
+          </div>
           <span v-if="importedVars.length" class="gbs-muted-sm">
             Captured: {{ importedVars.join(' · ') }}
           </span>
         </div>
+
+        <AyuCallout
+          v-if="dialogComfyValidation && dialogComfyValidation.status === 'missing_models'"
+          tone="error"
+          title="Missing ComfyUI Models"
+        >
+          <div class="gbs-stack-sm">
+            <span>The following model files referenced by this workflow were not found in ComfyUI:</span>
+            <ul class="gbs-missing-list">
+              <li v-for="(m, idx) in dialogComfyValidation.missingModels" :key="idx">
+                <code>{{ m.modelName }}</code>
+                <span class="gbs-muted-sm"> ({{ m.classType }} · {{ m.inputName }})</span>
+              </li>
+            </ul>
+          </div>
+        </AyuCallout>
+
+        <AyuCallout
+          v-else-if="dialogComfyValidation && dialogComfyValidation.status === 'missing_nodes'"
+          tone="warning"
+          title="Missing ComfyUI Node Types"
+        >
+          {{ dialogComfyValidation.details }}
+        </AyuCallout>
+
+        <AyuCallout
+          v-else-if="dialogComfyValidation && dialogComfyValidation.status === 'valid'"
+          tone="success"
+          title="Workflow Validated"
+        >
+          {{ dialogComfyValidation.details }}
+        </AyuCallout>
 
         <div class="gbs-form-grid">
           <AyuInput v-model="imgForm.resolution" label="Size (WxH)" mono placeholder="1024x1024" />
@@ -542,15 +1140,41 @@ async function pingEndpoint() {
       </div>
 
       <template #footer>
-        <div class="gbs-actions">
-          <AyuButton variant="ghost" @click="editorOpen = false">Cancel</AyuButton>
-          <AyuButton
-            variant="primary"
-            :disabled="editingBenchmark?.isLocked"
-            @click="saveBenchmark"
-          >
-            Save Benchmark
-          </AyuButton>
+        <div class="gbs-dialog-footer">
+          <div class="gbs-actions">
+            <template v-if="!creatingModuleType && editingBenchmark">
+              <AyuButton
+                v-if="editingHasRuns || editingBenchmark.isArchived"
+                variant="secondary"
+                @click="toggleArchivePreset(editingBenchmark)"
+              >
+                <AyuIcon :name="editingBenchmark.isArchived ? 'rotateCcw' : 'inbox'" size="sm" />
+                {{ editingBenchmark.isArchived ? 'Restore' : 'Archive' }}
+              </AyuButton>
+              <AyuButton
+                v-else
+                variant="destructive"
+                @click="removePreset(editingBenchmark)"
+              >
+                <AyuIcon name="trash" size="sm" />
+                Remove
+              </AyuButton>
+            </template>
+          </div>
+          <div class="gbs-actions">
+            <AyuButton variant="ghost" @click="editorOpen = false">
+              <AyuIcon name="close" size="sm" />
+              Cancel
+            </AyuButton>
+            <AyuButton
+              variant="primary"
+              :disabled="!creatingModuleType && editingBenchmark?.isLocked"
+              @click="saveBenchmark"
+            >
+              <AyuIcon name="check" size="sm" />
+              {{ creatingModuleType ? 'Create Benchmark' : 'Save Benchmark' }}
+            </AyuButton>
+          </div>
         </div>
       </template>
     </AyuDialog>
@@ -578,13 +1202,61 @@ async function pingEndpoint() {
   margin: 0;
 }
 
-.gbs-template-row,
-.gbs-import-row {
+.gbs-import-row,
+.gbs-prompt-header,
+.gbs-callout-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
+}
+
+.gbs-model-select-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+
+.gbs-model-refresh-btn {
+  flex-shrink: 0;
+}
+
+.gbs-missing-list {
+  margin: 0;
+  padding-left: var(--space-4);
+  font-size: var(--text-body-sm);
+}
+
+.gbs-name-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.gbs-row-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-strong);
+  font: inherit;
+  font-weight: var(--font-weight-medium);
+  text-align: left;
+  cursor: pointer;
+}
+
+.gbs-row-link:hover {
+  color: var(--accent-primary);
+  text-decoration: underline;
+}
+
+.gbs-dialog-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
 }
 
 .gbs-hidden-file {
