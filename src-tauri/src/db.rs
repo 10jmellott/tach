@@ -317,7 +317,7 @@ impl Database {
         )
         .map_err(|e| format!("Failed to initialize SQLite schema: {e}"))?;
 
-        Self::migrate_hardware_profiles(&conn)
+        Self::migrate_hardware_profiles(conn)
     }
 
     /// Idempotently adds comprehensive hardware columns to pre-existing 15-column SQLite DBs.
@@ -2045,7 +2045,7 @@ impl Database {
                 for iter in 1..=3 {
                     let jitter = if iter == 1 { -0.01 } else if iter == 2 { 0.0 } else { 0.012 };
                     let run_id = Uuid::new_v4().to_string();
-                    let ts = (now - chrono::Duration::minutes((20 - iter * 2) as i64)).to_rfc3339();
+                    let ts = (now - chrono::Duration::minutes(20 - iter * 2)).to_rfc3339();
                     self.insert_run(&BenchmarkRun {
                         id: run_id.clone(),
                         profile_id: profile_id.to_string(),
@@ -2094,7 +2094,7 @@ impl Database {
                                 power_w: w * (0.94 + tick as f64 * 0.01),
                                 core_clock_mhz: if backend == "CUDA" { 2685.0 } else { 2490.0 },
                                 mem_clock_mhz: if backend == "CUDA" { 1438.0 } else { 2250.0 },
-                                fan_rpm: Some(1550 + tick as i64 * 35),
+                                fan_rpm: Some(1550 + tick * 35),
                                 fan_pct: Some(52.0 + tick as f64 * 1.5),
                                 gpu_util_pct: 98.0,
                                 vram_used_mb: 9820.0,
@@ -2372,7 +2372,7 @@ mod tests {
         let profiles = db.list_profiles().unwrap();
         assert_eq!(profiles.len(), 2);
         assert_eq!(profiles[0].cpu_socket.as_deref(), Some("AM5"));
-        assert_eq!(profiles[1].gpu_fp8_native, true);
+        assert!(profiles[1].gpu_fp8_native);
         let presets = db.list_presets().unwrap();
         assert_eq!(presets.len(), 15);
         assert_eq!(db.list_preswap_steps().unwrap().len(), 7);

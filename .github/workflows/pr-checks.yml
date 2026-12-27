@@ -1,0 +1,91 @@
+name: PR Checks
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: pr-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pr-guardrails:
+    name: PR Title & Artifact Guardrails
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check PR title and changed files
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+
+          trimmed="$(printf '%s' "$PR_TITLE" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          if [ "${#trimmed}" -lt 8 ]; then
+            echo "::error::PR title must be at least 8 characters."
+            exit 1
+          fi
+          if printf '%s' "$trimmed" | grep -Eiq '^(wip|fixup!)([[:space:]:]|$)'; then
+            echo "::error::PR title cannot start with WIP or fixup!."
+            exit 1
+          fi
+
+          git fetch --no-tags --depth=50 origin "$BASE_REF"
+          changed="$(git diff --name-only "origin/${BASE_REF}...HEAD")"
+
+          if printf '%s\n' "$changed" | grep -Eq '^(node_modules/|dist/|src-tauri/target/)|\.(db|db-wal|db-shm)$'; then
+            echo "::error::Disallowed build or database artifacts detected in PR diff:"
+            printf '%s\n' "$changed" | grep -E '^(node_modules/|dist/|src-tauri/target/)|\.(db|db-wal|db-shm)$'
+            exit 1
+          fi
+
+          if printf '%s\n' "$changed" | grep -qx 'package.json' && ! printf '%s\n' "$changed" | grep -qx 'pnpm-lock.yaml'; then
+            echo "::warning::package.json changed without updating pnpm-lock.yaml."
+          fi
+
+          echo "PR guardrails passed for: $trimmed"
+
+      - name: Confirm manual workflow dispatch
+        if: github.event_name != 'pull_request'
+        run: echo "Manual dispatch — skipping PR title and diff checks."
+
+  windows-check:
+    name: Windows Target — Cargo Check
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Ensure frontend dist directory exists for Tauri context
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path dist | Out-Null
+
+      - name: Run clippy
+        working-directory: src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Verify Windows cargo check
+        working-directory: src-tauri
+        run: cargo check
