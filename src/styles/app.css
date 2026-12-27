@@ -1,0 +1,370 @@
+/* ==========================================================================
+   GPU Bench Studio — Application Styles (Ayu Radix Semantic Tokens ONLY)
+   Zero raw hex color literals are permitted in this file or any .vue file.
+   ========================================================================== */
+
+:root {
+  scrollbar-color: var(--border-hover) var(--bg-panel);
+  scrollbar-width: thin;
+}
+
+/* Pin desktop chrome (header, sidebar, status bar) and scroll only the workspace pane */
+@media (min-width: 720px) {
+  html {
+    overflow-y: hidden;
+  }
+
+  .ayu-desktop-layout {
+    height: 100dvh;
+    overflow: hidden;
+  }
+}
+
+.ayu-toast-viewport {
+  bottom: calc(var(--space-6) + 20px) !important;
+}
+
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--border-hover);
+    border-radius: var(--radius-full);
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--bg-panel);
+  }
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.skip-link:focus-visible {
+  position: fixed;
+  top: var(--space-2);
+  left: var(--space-2);
+  z-index: var(--z-toast);
+  padding: var(--space-2) var(--space-4);
+  background-color: var(--accent-primary);
+  color: var(--text-on-primary);
+  border-radius: var(--radius-control);
+  font-family: var(--font-label);
+  font-weight: var(--font-weight-semibold);
+  text-decoration: none;
+  outline: 2px solid var(--accent-secondary);
+  outline-offset: 2px;
+}
+
+.gbs-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  width: 100%;
+  max-width: 1440px;
+  margin-inline: auto;
+  padding: var(--space-5);
+  min-width: 0;
+}
+
+.gbs-page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.gbs-page-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.gbs-page-title {
+  margin: 0;
+  font-family: var(--font-headline);
+  font-size: var(--text-headline-sm);
+  line-height: var(--text-headline-sm-lh);
+  letter-spacing: var(--text-headline-sm-ls);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-strong);
+}
+
+.gbs-page-subtitle {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-body-md);
+}
+
+.gbs-section-title {
+  margin: 0;
+  font-family: var(--font-title);
+  font-size: var(--text-title-md);
+  line-height: var(--text-title-md-lh);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-strong);
+}
+
+.gbs-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.gbs-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.gbs-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: var(--space-4);
+}
+
+.gbs-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-4);
+}
+
+.gbs-kpi-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.gbs-kpi-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--text-muted);
+  font-family: var(--font-label);
+  font-size: var(--text-label-md);
+}
+
+.gbs-kpi-value {
+  font-family: var(--font-display);
+  font-size: var(--text-headline-sm);
+  line-height: 1.15;
+  font-weight: var(--font-weight-bold);
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.gbs-kpi-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-body-sm);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.gbs-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.gbs-stack-sm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.gbs-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.gbs-row-between {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.gbs-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-4);
+}
+
+/* Responsive container-query table wrapper (Modern Web Guidance responsive-table) */
+.gbs-table-region {
+  overflow: auto;
+  max-inline-size: 100%;
+  container-type: inline-size;
+  border-radius: var(--radius-panel);
+  border: var(--border-width-thin) solid var(--border-default);
+}
+
+.gbs-table-region:focus-visible {
+  outline: 2px solid var(--accent-secondary);
+  outline-offset: 2px;
+}
+
+.gbs-native-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: left;
+}
+
+.gbs-native-table thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background-color: var(--bg-panel);
+}
+
+.gbs-native-table th,
+.gbs-native-table td {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: var(--border-width-thin) solid var(--border-default);
+  font-size: var(--text-body-sm);
+  white-space: nowrap;
+}
+
+.gbs-native-table th {
+  color: var(--text-strong);
+  font-family: var(--font-label);
+  font-weight: var(--font-weight-semibold);
+}
+
+.gbs-native-table tbody th {
+  position: sticky;
+  inset-inline-start: 0;
+  background-color: var(--bg-elevated);
+}
+
+.gbs-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Native accessible range slider for Image Diff Wipe (Modern Web Guidance slider) */
+.gbs-diff-range {
+  --slider-track-size: 6px;
+  --slider-thumb-size: 20px;
+  --slider-track-radius: var(--radius-full);
+  --slider-thumb-radius: var(--radius-full);
+  --slider-track-color: var(--border-control);
+  --slider-fill-color: var(--accent-primary);
+  --slider-thumb-color: var(--accent-primary);
+  --attr-min: 0;
+  --attr-max: 100;
+  --control-value: 50;
+  --slider-progress: calc(
+    (var(--control-value) - var(--attr-min)) / (var(--attr-max) - var(--attr-min)) * 100%
+  );
+
+  appearance: none;
+  inline-size: 100%;
+  block-size: 32px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.gbs-diff-range::-webkit-slider-runnable-track {
+  block-size: var(--slider-track-size);
+  border: 0;
+  border-radius: var(--slider-track-radius);
+  background: linear-gradient(
+    to right,
+    var(--slider-fill-color) var(--slider-progress),
+    var(--slider-track-color) var(--slider-progress)
+  );
+}
+
+.gbs-diff-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
+  border: 2px solid var(--bg-canvas);
+  border-radius: var(--slider-thumb-radius);
+  background: var(--slider-thumb-color);
+  box-shadow: var(--shadow-2);
+}
+
+.gbs-diff-range::-moz-range-track {
+  block-size: var(--slider-track-size);
+  border: 0;
+  border-radius: var(--slider-track-radius);
+  background: var(--slider-track-color);
+}
+
+.gbs-diff-range::-moz-range-progress {
+  block-size: var(--slider-track-size);
+  border-radius: var(--slider-track-radius);
+  background: var(--slider-fill-color);
+}
+
+.gbs-diff-range::-moz-range-thumb {
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  border: 2px solid var(--bg-canvas);
+  border-radius: var(--slider-thumb-radius);
+  background: var(--slider-thumb-color);
+}
+
+.gbs-diff-range:focus-visible {
+  outline: 2px solid var(--accent-secondary);
+  outline-offset: 4px;
+}
+
+/* Native textarea styled with Ayu tokens */
+.gbs-textarea {
+  width: 100%;
+  min-height: 120px;
+  padding: var(--space-3);
+  border-radius: var(--radius-control);
+  border: var(--border-width-thin) solid var(--border-control);
+  background-color: var(--bg-input);
+  color: var(--text-strong);
+  font-family: var(--font-code);
+  font-size: max(var(--field-font-size-min), var(--text-code-sm));
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.gbs-textarea:focus-visible {
+  outline: 2px solid var(--accent-secondary);
+  outline-offset: 1px;
+}
+
+@media (max-width: 720px) {
+  .gbs-workspace {
+    padding: var(--space-3);
+    gap: var(--space-4);
+  }
+}

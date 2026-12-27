@@ -1,0 +1,3 @@
+@10jmellott:registry=https://npm.pkg.github.com
+# Add a GitHub classic PAT with read:packages to your user ~/.npmrc:
+# //npm.pkg.github.com/:_authToken=YOUR_TOKEN

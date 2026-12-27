@@ -1,0 +1,290 @@
+import { computed, reactive, ref } from 'vue'
+import { bridge, isTauriRuntime } from '@/services/tauriBridge'
+import type {
+  AppSettings,
+  ComparisonReport,
+  CreateProfileInput,
+  DbDiagnostics,
+  ElevationStatus,
+  EndpointHealth,
+  ExportFormat,
+  HardwareProfile,
+  ImportPresentMonInput,
+  OrchestratorState,
+  PreswapStep,
+  RunDetail,
+  RunListItem,
+  SuitePreset,
+  TelemetrySample,
+  ThermalAlertEvent,
+  ViewId,
+} from '@/types/bench'
+
+const VIEW_TITLES: Record<ViewId, string> = {
+  dashboard: 'Dashboard',
+  suite: 'Suite Builder',
+  monitor: 'Live Monitor',
+  compare: 'A/B Studio',
+  history: 'Run History',
+  settings: 'Settings',
+}
+
+const activeView = ref<ViewId>('dashboard')
+const initialized = ref(false)
+const loading = ref(false)
+const runtimeMode = ref<'tauri' | 'browser'>(isTauriRuntime() ? 'tauri' : 'browser')
+
+const profiles = ref<HardwareProfile[]>([])
+const activeProfileId = ref<string>('card-a-rx6950xt')
+const baselineProfileId = ref<string>('card-a-rx6950xt')
+const challengerProfileId = ref<string>('card-b-rtx4080s')
+
+const presets = ref<SuitePreset[]>([])
+const runs = ref<RunListItem[]>([])
+const comparisonReport = ref<ComparisonReport | null>(null)
+const telemetryHistory = ref<TelemetrySample[]>([])
+const endpointHealth = ref<EndpointHealth[]>([])
+const preswapSteps = ref<PreswapStep[]>([])
+const dbDiagnostics = ref<DbDiagnostics | null>(null)
+const elevationStatus = ref<ElevationStatus | null>(null)
+const uacModalOpen = ref(false)
+
+const settings = ref<AppSettings>({
+  pollingIntervalMs: 500,
+  sensorProvider: 'auto',
+  cooldownTargetC: 45,
+  cooldownSlopeCPer15s: 2,
+  thermalCoreLimitC: 95,
+  thermalHotspotLimitC: 110,
+  thermalHoldSeconds: 3,
+  ollamaEndpoint: 'http://127.0.0.1:11434',
+  openaiEndpoint: 'http://127.0.0.1:1234',
+  comfyuiEndpoint: 'http://127.0.0.1:8188',
+  presentmonPath: 'PresentMon.exe',
+  globalHotkey: 'Ctrl+Shift+F10',
+  idleBaselineSeconds: 30,
+  measuredIterations: 3,
+})
+
+const orchestratorState = ref<OrchestratorState>({
+  phase: 'idle',
+  runId: null,
+  profileId: null,
+  presetId: null,
+  iteration: 0,
+  totalIterations: 3,
+  progressPct: 0,
+  message: 'Ready to execute benchmark suite',
+  dryRun: true,
+  currentStep: 0,
+  totalSteps: 0,
+  latestTtftMs: null,
+  latestDecodeTps: null,
+  updatedAtUtc: new Date().toISOString(),
+})
+
+const tokenOutputBuffer = ref<string>('')
+const thermalAlert = ref<ThermalAlertEvent | null>(null)
+const selectedPresetId = ref<string>('LLM-Code-Gen')
+
+let listenersBound = false
+
+export function setActiveView(view: ViewId) {
+  activeView.value = view
+  if (typeof document !== 'undefined') {
+    document.title = `${VIEW_TITLES[view]} | GPU Bench Studio`
+  }
+}
+
+const store = reactive({
+  activeView,
+  setActiveView,
+  initialized,
+  loading,
+  runtimeMode,
+  profiles,
+  activeProfileId,
+  activeProfile: computed(() =>
+    profiles.value.find((p) => p.id === activeProfileId.value) ?? profiles.value[0] ?? null
+  ),
+  baselineProfileId,
+  challengerProfileId,
+  presets,
+  runs,
+  comparisonReport,
+  telemetryHistory,
+  latestTelemetry: computed(() =>
+    telemetryHistory.value.length ? telemetryHistory.value[telemetryHistory.value.length - 1]! : null
+  ),
+  endpointHealth,
+  preswapSteps,
+  dbDiagnostics,
+  elevationStatus,
+  uacModalOpen,
+  settings,
+  orchestratorState,
+  isRunActive: computed(() =>
+    ['preflight', 'idle_baseline', 'warmup_run', 'cooldown_gate', 'measured_run', 'finalize'].includes(
+      orchestratorState.value.phase
+    )
+  ),
+  tokenOutputBuffer,
+  thermalAlert,
+  selectedPresetId,
+  init: async () => {
+    if (initialized.value) return
+    initialized.value = true
+    loading.value = true
+    setActiveView(activeView.value)
+
+    try {
+      const [
+        loadedProfiles,
+        loadedPresets,
+        loadedRuns,
+        loadedSettings,
+        loadedSteps,
+        loadedTel,
+        loadedOrch,
+        loadedElev,
+        loadedDiag,
+      ] = await Promise.all([
+        bridge.listProfiles(),
+        bridge.listPresets(),
+        bridge.listRuns(),
+        bridge.getSettings(),
+        bridge.listPreswapSteps(),
+        bridge.getTelemetrySnapshot(),
+        bridge.getOrchestratorState(),
+        bridge.getElevationStatus(),
+        bridge.getDbDiagnostics(),
+      ])
+
+      profiles.value = loadedProfiles
+      if (loadedProfiles[0]) {
+        activeProfileId.value = loadedProfiles[0].id
+        baselineProfileId.value = loadedProfiles[0].id
+      }
+      if (loadedProfiles[1]) {
+        challengerProfileId.value = loadedProfiles[1].id
+      }
+      presets.value = loadedPresets
+      runs.value = loadedRuns
+      settings.value = loadedSettings
+      preswapSteps.value = loadedSteps
+      telemetryHistory.value = loadedTel
+      orchestratorState.value = loadedOrch
+      elevationStatus.value = loadedElev
+      dbDiagnostics.value = loadedDiag
+
+      if (loadedElev.requiresElevation) {
+        uacModalOpen.value = true
+      }
+
+      if (baselineProfileId.value && challengerProfileId.value) {
+        comparisonReport.value = await bridge.getComparisonReport(
+          baselineProfileId.value,
+          challengerProfileId.value
+        )
+      }
+
+      if (!listenersBound) {
+        listenersBound = true
+        await bridge.onTelemetrySample((sample) => {
+          telemetryHistory.value = [...telemetryHistory.value.slice(-119), sample]
+        })
+        await bridge.onRunState(async (nextState) => {
+          orchestratorState.value = nextState
+          if (nextState.phase === 'complete' || nextState.phase === 'aborted' || nextState.phase === 'failed') {
+            await store.refreshRunsAndCompare()
+          }
+        })
+        await bridge.onRunToken((chunk) => {
+          tokenOutputBuffer.value = (tokenOutputBuffer.value + chunk).slice(-8000)
+        })
+        await bridge.onThermalAlert((alert) => {
+          thermalAlert.value = alert
+        })
+      }
+    } finally {
+      loading.value = false
+    }
+  },
+  refreshRunsAndCompare: async () => {
+    runs.value = await bridge.listRuns()
+    presets.value = await bridge.listPresets()
+    dbDiagnostics.value = await bridge.getDbDiagnostics()
+    if (baselineProfileId.value && challengerProfileId.value) {
+      comparisonReport.value = await bridge.getComparisonReport(
+        baselineProfileId.value,
+        challengerProfileId.value
+      )
+    }
+  },
+  refreshComparison: async () => {
+    if (baselineProfileId.value && challengerProfileId.value) {
+      comparisonReport.value = await bridge.getComparisonReport(
+        baselineProfileId.value,
+        challengerProfileId.value
+      )
+    }
+  },
+  createProfile: async (input: CreateProfileInput) => {
+    const created = await bridge.createProfile(input)
+    profiles.value = await bridge.listProfiles()
+    activeProfileId.value = created.id
+    return created
+  },
+  updatePresetConfig: async (presetId: string, configJson: string) => {
+    const updated = await bridge.updatePresetConfig(presetId, configJson)
+    presets.value = await bridge.listPresets()
+    return updated
+  },
+  startRun: async (profileId: string, presetId: string, dryRun: boolean) => {
+    tokenOutputBuffer.value = ''
+    thermalAlert.value = null
+    selectedPresetId.value = presetId
+    const next = await bridge.startRun(profileId, presetId, dryRun)
+    orchestratorState.value = next
+    return next
+  },
+  abortRun: async () => {
+    const next = await bridge.abortRun()
+    orchestratorState.value = next
+    return next
+  },
+  checkEndpoints: async () => {
+    endpointHealth.value = await bridge.checkEndpoints()
+    return endpointHealth.value
+  },
+  testSingleEndpoint: async (url: string, serviceType: string) => {
+    return bridge.testSingleEndpoint(url, serviceType)
+  },
+  importPresentMonCsv: async (input: ImportPresentMonInput) => {
+    const capture = await bridge.importPresentMonCsv(input)
+    await store.refreshRunsAndCompare()
+    return capture
+  },
+  exportReport: async (format: ExportFormat) => {
+    return bridge.exportReport(baselineProfileId.value, challengerProfileId.value, format)
+  },
+  seedDemoData: async () => {
+    const count = await bridge.seedDemoData()
+    await store.refreshRunsAndCompare()
+    return count
+  },
+  saveSettings: async (next: AppSettings) => {
+    settings.value = await bridge.saveSettings(next)
+    return settings.value
+  },
+  togglePreswapStep: async (id: number, completed: boolean) => {
+    preswapSteps.value = await bridge.togglePreswapStep(id, completed)
+  },
+  getRunDetail: async (runId: string): Promise<RunDetail> => {
+    return bridge.getRunDetail(runId)
+  },
+})
+
+export function useBenchStore() {
+  return store
+}

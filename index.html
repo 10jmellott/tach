@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <title>GPU Bench Studio</title>
+    <script>
+      ;(function () {
+        try {
+          var raw = window.localStorage.getItem('ayu-radix-theme-config')
+          var cfg = raw ? JSON.parse(raw) : {}
+          var root = document.documentElement
+          root.setAttribute('data-theme', cfg.appearance || 'mirage')
+          root.setAttribute('data-accent', cfg.accentColor || 'amber')
+          root.setAttribute('data-radius', cfg.radius || 'medium')
+          root.setAttribute('data-scaling', cfg.scaling || '100%')
+          root.setAttribute('data-panel-bg', cfg.panelBackground || 'solid')
+          if (typeof cfg.motionSpeed === 'number') {
+            root.style.setProperty('--ayu-motion-scale', String(cfg.motionSpeed / 100))
+          }
+        } catch (e) {
+          document.documentElement.setAttribute('data-theme', 'mirage')
+          document.documentElement.setAttribute('data-accent', 'amber')
+          document.documentElement.setAttribute('data-radius', 'medium')
+          document.documentElement.setAttribute('data-scaling', '100%')
+          document.documentElement.setAttribute('data-panel-bg', 'solid')
+        }
+      })()
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

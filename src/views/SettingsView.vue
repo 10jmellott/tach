@@ -1,0 +1,323 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import {
+  AYU_ACCENTS,
+  AYU_APPEARANCES,
+  AYU_PANEL_BACKGROUNDS,
+  AYU_RADII,
+  AYU_SCALINGS,
+  AyuBadge,
+  AyuButton,
+  AyuCard,
+  AyuDataList,
+  AyuIcon,
+  AyuInput,
+  AyuKbd,
+  AyuSelect,
+  AyuToggleGroup,
+  useAyuTheme,
+  useToast,
+  type AyuAccentColor,
+  type AyuAppearance,
+  type AyuPanelBackground,
+  type AyuRadius,
+  type AyuScaling,
+} from '@10jmellott/ayu-radix'
+import type { DataListItem } from '@10jmellott/ayu-radix/components/DataList.vue'
+import { useBenchStore } from '@/composables/useBenchStore'
+import type { AppSettings } from '@/types/bench'
+
+const store = useBenchStore()
+const toast = useToast()
+const { appearance, accentColor, radius, scaling, panelBackground, resetTheme } = useAyuTheme()
+
+const draft = ref<AppSettings>({ ...store.settings })
+const pollingStr = ref(String(store.settings.pollingIntervalMs))
+const coreLimitStr = ref(String(store.settings.thermalCoreLimitC))
+const hotspotLimitStr = ref(String(store.settings.thermalHotspotLimitC))
+const cooldownStr = ref(String(store.settings.cooldownTargetC))
+const iterStr = ref(String(store.settings.measuredIterations))
+const saving = ref(false)
+
+watch(
+  () => store.settings,
+  (next) => {
+    draft.value = { ...next }
+    pollingStr.value = String(next.pollingIntervalMs)
+    coreLimitStr.value = String(next.thermalCoreLimitC)
+    hotspotLimitStr.value = String(next.thermalHotspotLimitC)
+    cooldownStr.value = String(next.cooldownTargetC)
+    iterStr.value = String(next.measuredIterations)
+  }
+)
+
+const diagItems = computed<DataListItem[]>(() => [
+  { label: 'Platform', value: store.elevationStatus?.platform ?? 'unknown', mono: true },
+  {
+    label: 'Windows UAC Elevation',
+    value: store.elevationStatus?.isElevated
+      ? 'Administrator'
+      : store.elevationStatus?.isWindows
+        ? 'Standard (Limited)'
+        : 'Not Required on Host',
+    badgeTone: store.elevationStatus?.isElevated ? 'success' : 'info',
+  },
+  { label: 'SQLite Journal Mode', value: store.dbDiagnostics?.journalMode ?? 'WAL', mono: true },
+  { label: 'Database Path', value: store.dbDiagnostics?.dbPath ?? '—', mono: true, copyable: true },
+  { label: 'Profiles / Presets', value: `${store.dbDiagnostics?.profilesCount ?? 0} / ${store.dbDiagnostics?.presetsCount ?? 0}`, mono: true },
+  { label: 'Runs / Telemetry Rows', value: `${store.dbDiagnostics?.runsCount ?? 0} / ${store.dbDiagnostics?.telemetryCount ?? 0}`, mono: true },
+])
+
+async function save() {
+  saving.value = true
+  try {
+    await store.saveSettings({
+      ...draft.value,
+      pollingIntervalMs: Number(pollingStr.value) || 500,
+      thermalCoreLimitC: Number(coreLimitStr.value) || 95,
+      thermalHotspotLimitC: Number(hotspotLimitStr.value) || 110,
+      cooldownTargetC: Number(cooldownStr.value) || 45,
+      measuredIterations: Math.max(1, Number(iterStr.value) || 3),
+    })
+    toast.push({
+      title: 'Settings saved',
+      description: 'Updated telemetry polling, guardrails, and local endpoint defaults.',
+      variant: 'success',
+    })
+  } catch (err) {
+    toast.push({
+      title: 'Validation error',
+      description: err instanceof Error ? err.message : String(err),
+      variant: 'error',
+    })
+  } finally {
+    saving.value = false
+  }
+}
+
+function setAppearance(v: string | string[]) {
+  const val = Array.isArray(v) ? v[0] : v
+  if (val) appearance.value = val as AyuAppearance
+}
+
+function setAccent(v: string) {
+  accentColor.value = v as AyuAccentColor
+}
+
+function setRadius(v: string | string[]) {
+  const val = Array.isArray(v) ? v[0] : v
+  if (val) radius.value = val as AyuRadius
+}
+
+function setScaling(v: string | string[]) {
+  const val = Array.isArray(v) ? v[0] : v
+  if (val) scaling.value = val as AyuScaling
+}
+
+function setPanelBg(v: string | string[]) {
+  const val = Array.isArray(v) ? v[0] : v
+  if (val) panelBackground.value = val as AyuPanelBackground
+}
+</script>
+
+<template>
+  <section class="gbs-stack">
+    <div class="gbs-page-head">
+      <div class="gbs-page-title-group">
+        <h1 class="gbs-page-title">System Settings &amp; Diagnostics</h1>
+        <p class="gbs-page-subtitle">
+          Sensor polling providers, thermal safety guardrails, local-only endpoints, and Ayu Radix theme customization.
+        </p>
+      </div>
+      <AyuButton variant="primary" :loading="saving" @click="save">
+        <AyuIcon name="check" size="sm" />
+        Save Settings
+      </AyuButton>
+    </div>
+
+    <div class="gbs-grid-2">
+      <!-- Diagnostics & UAC -->
+      <AyuCard variant="elevated" padding="lg">
+        <div class="gbs-card-head">
+          <h2 class="gbs-section-title">Diagnostics &amp; Privileges</h2>
+          <AyuButton size="sm" variant="secondary" @click="store.uacModalOpen = true">
+            Preview UAC Modal
+          </AyuButton>
+        </div>
+        <AyuDataList :items="diagItems" orientation="horizontal" size="2" />
+      </AyuCard>
+
+      <!-- Telemetry & Thermal Guardrails -->
+      <AyuCard variant="elevated" padding="lg">
+        <h2 class="gbs-section-title">Telemetry &amp; Thermal Safety</h2>
+        <div class="gbs-form-grid">
+          <AyuSelect
+            v-model="draft.sensorProvider"
+            label="Sensor Provider"
+            :options="[
+              { value: 'auto', label: 'Auto (LHM / NVML / ADLX / Sim)' },
+              { value: 'lhm', label: 'LibreHardwareMonitorLib' },
+              { value: 'nvml', label: 'NVIDIA NVML Direct' },
+              { value: 'adlx', label: 'AMD ADLX FFI' },
+              { value: 'simulated', label: 'Simulated Fallback' },
+            ]"
+          />
+          <AyuSelect
+            v-model="pollingStr"
+            label="Polling Cadence"
+            :options="[
+              { value: '250', label: '250 ms (High Frequency)' },
+              { value: '500', label: '500 ms (PRD Default)' },
+              { value: '1000', label: '1000 ms (Low Overhead)' },
+            ]"
+          />
+          <AyuInput v-model="cooldownStr" label="Cooldown Target (°C)" inputmode="numeric" mono />
+          <AyuInput v-model="iterStr" label="Measured Iterations (N)" inputmode="numeric" mono />
+          <AyuInput v-model="coreLimitStr" label="Core Shutoff Limit (°C)" inputmode="numeric" mono />
+          <AyuInput v-model="hotspotLimitStr" label="Hotspot Shutoff Limit (°C)" inputmode="numeric" mono />
+        </div>
+        <div class="gbs-row">
+          <span class="gbs-muted-sm">Global Capture Hotkey:</span>
+          <AyuKbd>Ctrl</AyuKbd>
+          <AyuKbd>Shift</AyuKbd>
+          <AyuKbd>F10</AyuKbd>
+          <AyuBadge tone="info" variant="soft" mono>3s consecutive hold</AyuBadge>
+        </div>
+      </AyuCard>
+    </div>
+
+    <div class="gbs-grid-2">
+      <!-- Local Endpoints -->
+      <AyuCard variant="elevated" padding="lg">
+        <div class="gbs-card-head">
+          <h2 class="gbs-section-title">Local Inference Endpoints</h2>
+          <AyuBadge tone="success" variant="soft">PRD §9.3 Offline Guard</AyuBadge>
+        </div>
+        <div class="gbs-stack">
+          <AyuInput v-model="draft.ollamaEndpoint" label="Ollama Native URL" mono placeholder="http://127.0.0.1:11434" />
+          <AyuInput v-model="draft.openaiEndpoint" label="OpenAI-Compatible SSE URL" mono placeholder="http://127.0.0.1:1234" />
+          <AyuInput v-model="draft.comfyuiEndpoint" label="ComfyUI Service URL" mono placeholder="http://127.0.0.1:8188" />
+          <AyuInput v-model="draft.presentmonPath" label="PresentMon Executable Path" mono placeholder="PresentMon.exe" />
+        </div>
+      </AyuCard>
+
+      <!-- Ayu Radix Theme Customizer -->
+      <AyuCard variant="elevated" padding="lg">
+        <div class="gbs-card-head">
+          <h2 class="gbs-section-title">Ayu Radix Theme Customizer</h2>
+          <AyuButton size="sm" variant="ghost" @click="resetTheme">
+            <AyuIcon name="rotateCcw" size="sm" />
+            Reset
+          </AyuButton>
+        </div>
+
+        <div class="gbs-stack">
+          <div class="gbs-theme-row">
+            <span class="gbs-theme-label">Appearance</span>
+            <AyuToggleGroup
+              :model-value="appearance"
+              :options="AYU_APPEARANCES.map((a) => ({ value: a.id, label: a.label, icon: a.icon }))"
+              size="sm"
+              variant="soft"
+              aria-label="Theme appearance"
+              @update:model-value="setAppearance"
+            />
+          </div>
+
+          <div class="gbs-theme-row">
+            <span class="gbs-theme-label">Accent</span>
+            <div class="gbs-swatch-row">
+              <button
+                v-for="accent in AYU_ACCENTS"
+                :key="accent.id"
+                type="button"
+                class="gbs-swatch"
+                :class="{ 'gbs-swatch--active': accentColor === accent.id }"
+                :aria-label="`Set accent color to ${accent.label}`"
+                :aria-pressed="accentColor === accent.id"
+                :style="{ backgroundColor: `var(${accent.cssVar})` }"
+                @click="setAccent(accent.id)"
+              />
+            </div>
+          </div>
+
+          <div class="gbs-theme-row">
+            <span class="gbs-theme-label">Radius</span>
+            <AyuToggleGroup
+              :model-value="radius"
+              :options="AYU_RADII.map((r) => ({ value: r.id, label: r.label }))"
+              size="sm"
+              variant="soft"
+              aria-label="Corner radius"
+              @update:model-value="setRadius"
+            />
+          </div>
+
+          <div class="gbs-theme-row">
+            <span class="gbs-theme-label">Scaling</span>
+            <AyuToggleGroup
+              :model-value="scaling"
+              :options="AYU_SCALINGS.map((s) => ({ value: s, label: s }))"
+              size="sm"
+              variant="soft"
+              aria-label="UI scaling factor"
+              @update:model-value="setScaling"
+            />
+          </div>
+
+          <div class="gbs-theme-row">
+            <span class="gbs-theme-label">Panel Surface</span>
+            <AyuToggleGroup
+              :model-value="panelBackground"
+              :options="AYU_PANEL_BACKGROUNDS.map((p) => ({ value: p.id, label: p.label }))"
+              size="sm"
+              variant="soft"
+              aria-label="Panel background style"
+              @update:model-value="setPanelBg"
+            />
+          </div>
+        </div>
+      </AyuCard>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.gbs-muted-sm {
+  font-size: var(--text-body-sm);
+  color: var(--text-muted);
+}
+
+.gbs-theme-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.gbs-theme-label {
+  font-family: var(--font-label);
+  font-size: var(--text-label-md);
+  color: var(--text-strong);
+}
+
+.gbs-swatch-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.gbs-swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-full);
+  border: 2px solid transparent;
+  cursor: pointer;
+}
+
+.gbs-swatch--active {
+  border-color: var(--text-strong);
+  box-shadow: 0 0 0 2px var(--bg-canvas);
+}
+</style>

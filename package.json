@@ -1,0 +1,31 @@
+{
+  "name": "gpu-bench-studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local-first Tauri v2 desktop GPU upgrade benchmarking suite powered by @10jmellott/ayu-radix",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "vue-tsc --noEmit",
+    "test": "vitest run",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@10jmellott/ayu-radix": "file:./vendor/10jmellott-ayu-radix-2.0.1-v4.tgz",
+    "@tauri-apps/api": "^2.13.0",
+    "vue": "^3.5.48"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/node": "^22.15.0",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "@vue/test-utils": "^2.4.6",
+    "happy-dom": "^17.4.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.4.1",
+    "vitest": "^3.1.2",
+    "vue-tsc": "^3.4.5"
+  }
+}

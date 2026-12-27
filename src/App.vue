@@ -1,0 +1,23 @@
+<script setup lang="ts">
+import AppShell from '@/components/AppShell.vue'
+import { useBenchStore } from '@/composables/useBenchStore'
+import DashboardView from '@/views/DashboardView.vue'
+import SuiteBuilderView from '@/views/SuiteBuilderView.vue'
+import RunMonitorView from '@/views/RunMonitorView.vue'
+import CompareStudioView from '@/views/CompareStudioView.vue'
+import HistoryView from '@/views/HistoryView.vue'
+import SettingsView from '@/views/SettingsView.vue'
+
+const store = useBenchStore()
+</script>
+
+<template>
+  <AppShell>
+    <DashboardView v-if="store.activeView === 'dashboard'" />
+    <SuiteBuilderView v-else-if="store.activeView === 'suite'" />
+    <RunMonitorView v-else-if="store.activeView === 'monitor'" />
+    <CompareStudioView v-else-if="store.activeView === 'compare'" />
+    <HistoryView v-else-if="store.activeView === 'history'" />
+    <SettingsView v-else-if="store.activeView === 'settings'" />
+  </AppShell>
+</template>
