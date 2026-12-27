@@ -699,3 +699,40 @@ pub enum ExportFormat {
     Json,
     Markdown,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedDisplay {
+    pub device_name: String,
+    pub width: u32,
+    pub height: u32,
+    pub refresh_hz: u32,
+    pub is_primary: bool,
+    pub hdr_enabled: Option<bool>,
+    pub spec: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedSystemInfo {
+    pub gpu_vendor: Option<String>,
+    pub gpu_name: Option<String>,
+    pub vram_mb: Option<i64>,
+    pub driver_version: Option<String>,
+    pub cpu_vendor: Option<String>,
+    pub cpu_name: Option<String>,
+    pub cpu_cores: Option<i64>,
+    pub cpu_threads: Option<i64>,
+    pub motherboard_model: Option<String>,
+    pub bios_version: Option<String>,
+    pub ram_gb: Option<i64>,
+    pub ram_type: Option<String>,
+    pub ram_speed_mts: Option<i64>,
+    pub ram_channels: Option<String>,
+    pub ram_ecc: Option<bool>,
+    pub storage_spec: Option<String>,
+    pub os_version: Option<String>,
+    pub power_plan: Option<String>,
+    pub hags_enabled: Option<bool>,
+    pub displays: Vec<DetectedDisplay>,
+}

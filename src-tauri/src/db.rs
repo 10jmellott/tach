@@ -450,81 +450,14 @@ impl Database {
 
         Self::seed_catalog(&conn)?;
 
-        let profile_count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM hardware_profiles", [], |r| r.get(0))
-            .map_err(|e| e.to_string())?;
-
-        if profile_count == 0 {
-            let monitor_json = json!({
-                "primary": "3840x2160@144Hz HDR",
-                "secondary": "2560x1440@144Hz SDR",
-                "hdrEnabled": true,
-                "vrrMode": "FreeSync / G-Sync Compatible"
-            })
-            .to_string();
-            let now = Utc::now().to_rfc3339();
-            conn.execute(
-                "INSERT INTO hardware_profiles (
-                    id, label, gpu_vendor, gpu_name, vram_mb, driver_version, vbios, cpu_name, ram_gb,
-                    rebar_enabled, hags_enabled, monitor_config_json, ambient_temp_c, notes, created_at,
-                    gpu_catalog_id, gpu_architecture, gpu_memory_type, gpu_memory_bus_bit, gpu_memory_bandwidth_gbps, gpu_pcie_interface, gpu_tdp_w, gpu_fp8_native,
-                    cpu_catalog_id, cpu_vendor, cpu_architecture, cpu_socket, cpu_cores, cpu_threads,
-                    chipset_id, chipset_name, motherboard_model, bios_version,
-                    ram_catalog_id, ram_type, ram_speed_mts, ram_timings, ram_channels, ram_ecc,
-                    storage_spec, psu_spec, os_version, power_plan, chassis_cooling
-                 ) VALUES (
-                    ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
-                    ?10, ?11, ?12, ?13, ?14, ?15,
-                    ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23,
-                    ?24, ?25, ?26, ?27, ?28, ?29,
-                    ?30, ?31, ?32, ?33,
-                    ?34, ?35, ?36, ?37, ?38, ?39,
-                    ?40, ?41, ?42, ?43, ?44
-                 )",
-                params![
-                    "card-a-rx6950xt", "Radeon RX 6950 XT", "AMD", "XFX Speedster MERC 319 AMD Radeon RX 6950 XT", 16384,
-                    "Adrenalin 24.9.1", "020.004.000.015", "AMD Ryzen 7 9800X3D", 32,
-                    1, 1, monitor_json, 22.5, "RDNA 2 · 16 GB GDDR6 workstation profile.", now,
-                    "amd-rx-6950-xt", "RDNA 2", "GDDR6", 256, 576.0, "PCIe 4.0 x16", 335, 0,
-                    "amd-r7-9800x3d", "AMD", "Zen 5", "AM5", 8, 16,
-                    "amd-x670e", "AMD X670E", "Workstation AM5 ATX (PCIe 5.0)", "2604",
-                    "ddr5-6000-cl30", "DDR5", 6000, "30-36-36-76", "Dual Channel (2 DIMMs)", 0,
-                    "PCIe 4.0 x4 NVMe SSD", "ATX 3.0 1000W (80+ Gold, 12VHPWR 600W)", "Windows 11 Pro 24H2", "High Performance", "Closed Mid-Tower (360mm AIO)"
-                ],
-            )
-            .map_err(|e| e.to_string())?;
-
-            conn.execute(
-                "INSERT INTO hardware_profiles (
-                    id, label, gpu_vendor, gpu_name, vram_mb, driver_version, vbios, cpu_name, ram_gb,
-                    rebar_enabled, hags_enabled, monitor_config_json, ambient_temp_c, notes, created_at,
-                    gpu_catalog_id, gpu_architecture, gpu_memory_type, gpu_memory_bus_bit, gpu_memory_bandwidth_gbps, gpu_pcie_interface, gpu_tdp_w, gpu_fp8_native,
-                    cpu_catalog_id, cpu_vendor, cpu_architecture, cpu_socket, cpu_cores, cpu_threads,
-                    chipset_id, chipset_name, motherboard_model, bios_version,
-                    ram_catalog_id, ram_type, ram_speed_mts, ram_timings, ram_channels, ram_ecc,
-                    storage_spec, psu_spec, os_version, power_plan, chassis_cooling
-                 ) VALUES (
-                    ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
-                    ?10, ?11, ?12, ?13, ?14, ?15,
-                    ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23,
-                    ?24, ?25, ?26, ?27, ?28, ?29,
-                    ?30, ?31, ?32, ?33,
-                    ?34, ?35, ?36, ?37, ?38, ?39,
-                    ?40, ?41, ?42, ?43, ?44
-                 )",
-                params![
-                    "card-b-rtx4080s", "GeForce RTX 4080 Super", "NVIDIA", "Zotac NVIDIA GeForce RTX 4080 Super", 16384,
-                    "Game Ready / Studio 572.x", "95.03.44.00.89", "AMD Ryzen 7 9800X3D", 32,
-                    1, 1, monitor_json, 22.5, "Ada Lovelace · 16 GB GDDR6X workstation profile (native FP8).", now,
-                    "nv-rtx-4080-super", "Ada Lovelace", "GDDR6X", 256, 736.0, "PCIe 4.0 x16", 320, 1,
-                    "amd-r7-9800x3d", "AMD", "Zen 5", "AM5", 8, 16,
-                    "amd-x670e", "AMD X670E", "Workstation AM5 ATX (PCIe 5.0)", "2604",
-                    "ddr5-6000-cl30", "DDR5", 6000, "30-36-36-76", "Dual Channel (2 DIMMs)", 0,
-                    "PCIe 4.0 x4 NVMe SSD", "ATX 3.0 1000W (80+ Gold, 12VHPWR 600W)", "Windows 11 Pro 24H2", "High Performance", "Closed Mid-Tower (360mm AIO)"
-                ],
-            )
-            .map_err(|e| e.to_string())?;
-        }
+        // Clean up any legacy seeded placeholder profiles that have no recorded runs.
+        conn.execute(
+            "DELETE FROM hardware_profiles
+             WHERE id IN ('card-a-rx6950xt', 'card-b-rtx4080s')
+               AND NOT EXISTS (SELECT 1 FROM benchmark_runs WHERE profile_id = hardware_profiles.id)",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
 
         let preset_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM suite_presets", [], |r| r.get(0))
@@ -2370,9 +2303,7 @@ mod tests {
     fn initializes_wal_schema_and_defaults() {
         let db = Database::open_in_memory().unwrap();
         let profiles = db.list_profiles().unwrap();
-        assert_eq!(profiles.len(), 2);
-        assert_eq!(profiles[0].cpu_socket.as_deref(), Some("AM5"));
-        assert!(profiles[1].gpu_fp8_native);
+        assert_eq!(profiles.len(), 0);
         let presets = db.list_presets().unwrap();
         assert_eq!(presets.len(), 15);
         assert_eq!(db.list_preswap_steps().unwrap().len(), 7);
@@ -2480,10 +2411,11 @@ mod tests {
     #[test]
     fn enforces_preset_lock_after_completed_run() {
         let db = Database::open_in_memory().unwrap();
+        let profile = db.create_profile(sample_profile_input("Lock Test Rig")).unwrap();
         let now = Utc::now().to_rfc3339();
         db.insert_run(&BenchmarkRun {
             id: "run-lock-test".into(),
-            profile_id: "card-a-rx6950xt".into(),
+            profile_id: profile.id,
             preset_id: "LLM-Short-QA".into(),
             status: RunStatus::Completed,
             is_warmup: false,
@@ -2504,6 +2436,25 @@ mod tests {
     #[test]
     fn seeds_and_builds_ab_comparison_report_with_dynamic_parity_warnings() {
         let db = Database::open_in_memory().unwrap();
+        let now = Utc::now().to_rfc3339();
+        let conn = db.conn.lock().unwrap();
+        let mon = r#"{"primary":"2560x1440@240Hz HDR","secondary":"1920x1080@144Hz SDR","hdrEnabled":true,"vrrMode":"Adaptive Sync"}"#;
+        for (id, label, vendor, name, fp8) in [
+            ("card-a-rx6950xt", "RX 6950 XT", "AMD", "AMD Radeon RX 6950 XT", 0),
+            ("card-b-rtx4080s", "RTX 4080 Super", "NVIDIA", "NVIDIA GeForce RTX 4080 Super", 1),
+        ] {
+            conn.execute(
+                "INSERT INTO hardware_profiles (
+                    id, label, gpu_vendor, gpu_name, vram_mb, driver_version, cpu_name, ram_gb,
+                    rebar_enabled, hags_enabled, monitor_config_json, created_at,
+                    gpu_fp8_native, chipset_name, os_version
+                 ) VALUES (?1, ?2, ?3, ?4, 16384, 'test', 'AMD Ryzen 7 9800X3D', 32, 1, 1, ?5, ?6, ?7, 'AMD X670E', 'Windows 11 Pro')",
+                params![id, label, vendor, name, mon, now, fp8],
+            )
+            .unwrap();
+        }
+        drop(conn);
+
         let created = db.seed_demo_ab_dataset().unwrap();
         assert!(created >= 30);
 

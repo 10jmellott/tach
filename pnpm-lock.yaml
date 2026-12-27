@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@10jmellott/ayu-radix':
-        specifier: file:./vendor/10jmellott-ayu-radix-2.0.1-v4.tgz
-        version: file:vendor/10jmellott-ayu-radix-2.0.1-v4.tgz(vue@3.5.48(typescript@5.9.3))
+        specifier: ^2.0.1
+        version: 2.0.1(vue@3.5.48(typescript@5.9.3))
       '@tauri-apps/api':
         specifier: ^2.13.0
         version: 2.13.0
@@ -48,15 +48,10 @@ importers:
 
 packages:
 
-  '@10jmellott/ayu-radix@file:vendor/10jmellott-ayu-radix-2.0.1-v4.tgz':
-    resolution: {integrity: sha512-aed+q0tGiiFse1zdnMr4wf8Jp9+Qe72JPuQ6SUnUbYd8nUtbPVeO/knCg9PbYvC1yOHtEtlvNh9n35NOM4atlQ==, tarball: file:vendor/10jmellott-ayu-radix-2.0.1-v4.tgz}
-    version: 2.0.1-v4
+  '@10jmellott/ayu-radix@2.0.1':
+    resolution: {integrity: sha512-3Xx1E7U/BySiR4Xp8Hxc9V0DJSb5lqSXQjjmH7+xTMsN9jcZMLNWZPp9mqIOqb8rGGr/5K+xv4mPrjxwuPmG5Q==, tarball: https://npm.pkg.github.com/download/@10jmellott/ayu-radix/2.0.1/60e32de61df1a511ecd8ebbecb6194c5af959520}
     peerDependencies:
-      nuxt: '*'
       vue: ^3.4.0
-    peerDependenciesMeta:
-      nuxt:
-        optional: true
 
   '@babel/helper-string-parser@7.29.20':
     resolution: {integrity: sha512-sPRQqeKNPZPktD7DhGmytVyH0Ay2SSAMww5db18ElaHSYjeQAJU6sDteBQSNRK9lJyOMPReVD5AzsFDAE2vhew==}
@@ -929,7 +924,7 @@ packages:
 
 snapshots:
 
-  '@10jmellott/ayu-radix@file:vendor/10jmellott-ayu-radix-2.0.1-v4.tgz(vue@3.5.48(typescript@5.9.3))':
+  '@10jmellott/ayu-radix@2.0.1(vue@3.5.48(typescript@5.9.3))':
     dependencies:
       vue: 3.5.48(typescript@5.9.3)
 

@@ -3030,54 +3030,49 @@
     ],
     "displays": [
       {
-        "id": "dual-4k144-1440p144",
-        "label": "4K@144Hz HDR + 1440p@144Hz SDR",
-        "spec": "PRD target dual-monitor workstation topology"
+        "id": "1440p240",
+        "label": "Single 1440p@240Hz",
+        "spec": "2560x1440@240Hz"
+      },
+      {
+        "id": "1080p144",
+        "label": "Single 1080p@144Hz",
+        "spec": "1920x1080@144Hz"
       },
       {
         "id": "4k240-oled",
         "label": "Single 4K@240Hz OLED HDR",
-        "spec": "High-bandwidth DSC display"
+        "spec": "3840x2160@240Hz HDR"
       },
       {
         "id": "4k144-hdr",
         "label": "Single 4K@144Hz HDR",
-        "spec": "Standard 4K gaming/reference monitor"
+        "spec": "3840x2160@144Hz HDR"
       },
       {
         "id": "uw-3440-175",
         "label": "Single 3440\u00d71440@175Hz QD-OLED",
-        "spec": "Ultrawide 21:9 HDR"
+        "spec": "3440x1440@175Hz HDR"
       },
       {
-        "id": "1440p240",
-        "label": "Single 1440p@240Hz",
-        "spec": "High-refresh competitive 1440p"
-      },
-      {
-        "id": "dual-1440p144",
-        "label": "Dual 1440p@144Hz SDR",
-        "spec": "Matched-resolution dual setup"
+        "id": "1440p144-sdr",
+        "label": "Single 1440p@144Hz SDR",
+        "spec": "2560x1440@144Hz SDR"
       },
       {
         "id": "1080p360",
         "label": "Single 1080p@360Hz",
-        "spec": "Esports CPU-bound validation"
+        "spec": "1920x1080@360Hz"
       },
       {
-        "id": "dual-4k60-studio",
-        "label": "Dual 4K@60Hz Studio SDR",
-        "spec": "Creator/workstation color-accurate pair"
-      },
-      {
-        "id": "triple-1440p144",
-        "label": "Triple 1440p@144Hz Surround",
-        "spec": "Sim-racing / triple-screen load"
+        "id": "4k60-studio",
+        "label": "Single 4K@60Hz Studio SDR",
+        "spec": "3840x2160@60Hz SDR"
       },
       {
         "id": "headless",
         "label": "Headless (Dummy Plug / SSH)",
-        "spec": "Compute-only LLM/ComfyUI server node"
+        "spec": "Headless"
       }
     ],
     "osConfigs": [

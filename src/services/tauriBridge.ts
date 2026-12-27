@@ -6,6 +6,8 @@ import type {
   ComparisonReport,
   CreateProfileInput,
   DbDiagnostics,
+  DetectedDisplay,
+  DetectedSystemInfo,
   ElevationStatus,
   EndpointHealth,
   ExportFormat,
@@ -33,107 +35,7 @@ export function isTauriRuntime(): boolean {
 // In-browser simulation fallback (used when running `pnpm dev` outside Tauri)
 // ============================================================================
 
-const DEFAULT_MONITOR_JSON = JSON.stringify({
-  primary: '3840x2160@144Hz HDR',
-  secondary: '2560x1440@144Hz SDR',
-  hdrEnabled: true,
-  vrrMode: 'FreeSync / G-Sync Compatible',
-})
-
-const simProfiles: HardwareProfile[] = [
-  {
-    id: 'card-a-rx6950xt',
-    label: 'Radeon RX 6950 XT',
-    gpuVendor: 'AMD',
-    gpuName: 'XFX Speedster MERC 319 AMD Radeon RX 6950 XT',
-    vramMb: 16384,
-    driverVersion: 'Adrenalin 24.9.1',
-    vbios: '020.004.000.015',
-    cpuName: 'AMD Ryzen 7 9800X3D',
-    ramGb: 32,
-    rebarEnabled: true,
-    hagsEnabled: true,
-    monitorConfigJson: DEFAULT_MONITOR_JSON,
-    ambientTempC: 22.5,
-    notes: 'RDNA 2 · 16 GB GDDR6 workstation profile.',
-    createdAt: '2026-12-26T18:00:00Z',
-    gpuCatalogId: 'amd-rx-6950-xt',
-    gpuArchitecture: 'RDNA 2',
-    gpuMemoryType: 'GDDR6',
-    gpuMemoryBusBit: 256,
-    gpuMemoryBandwidthGbps: 576.0,
-    gpuPcieInterface: 'PCIe 4.0 x16',
-    gpuTdpW: 335,
-    gpuFp8Native: false,
-    cpuCatalogId: 'amd-r7-9800x3d',
-    cpuVendor: 'AMD',
-    cpuArchitecture: 'Zen 5',
-    cpuSocket: 'AM5',
-    cpuCores: 8,
-    cpuThreads: 16,
-    chipsetId: 'amd-x670e',
-    chipsetName: 'AMD X670E',
-    motherboardModel: 'Workstation AM5 ATX (PCIe 5.0)',
-    biosVersion: '2604',
-    ramCatalogId: 'ddr5-6000-cl30',
-    ramType: 'DDR5',
-    ramSpeedMts: 6000,
-    ramTimings: '30-36-36-76',
-    ramChannels: 'Dual Channel (2 DIMMs)',
-    ramEcc: false,
-    storageSpec: 'PCIe 4.0 x4 NVMe SSD',
-    psuSpec: 'ATX 3.0 1000W (80+ Gold, 12VHPWR 600W)',
-    osVersion: 'Windows 11 Pro 24H2',
-    powerPlan: 'High Performance',
-    chassisCooling: 'Closed Mid-Tower (360mm AIO)',
-  },
-  {
-    id: 'card-b-rtx4080s',
-    label: 'GeForce RTX 4080 Super',
-    gpuVendor: 'NVIDIA',
-    gpuName: 'Zotac NVIDIA GeForce RTX 4080 Super',
-    vramMb: 16384,
-    driverVersion: 'Game Ready / Studio 572.x',
-    vbios: '95.03.44.00.89',
-    cpuName: 'AMD Ryzen 7 9800X3D',
-    ramGb: 32,
-    rebarEnabled: true,
-    hagsEnabled: true,
-    monitorConfigJson: DEFAULT_MONITOR_JSON,
-    ambientTempC: 22.5,
-    notes: 'Ada Lovelace · 16 GB GDDR6X workstation profile (native FP8).',
-    createdAt: '2026-12-26T18:05:00Z',
-    gpuCatalogId: 'nv-rtx-4080-super',
-    gpuArchitecture: 'Ada Lovelace',
-    gpuMemoryType: 'GDDR6X',
-    gpuMemoryBusBit: 256,
-    gpuMemoryBandwidthGbps: 736.0,
-    gpuPcieInterface: 'PCIe 4.0 x16',
-    gpuTdpW: 320,
-    gpuFp8Native: true,
-    cpuCatalogId: 'amd-r7-9800x3d',
-    cpuVendor: 'AMD',
-    cpuArchitecture: 'Zen 5',
-    cpuSocket: 'AM5',
-    cpuCores: 8,
-    cpuThreads: 16,
-    chipsetId: 'amd-x670e',
-    chipsetName: 'AMD X670E',
-    motherboardModel: 'Workstation AM5 ATX (PCIe 5.0)',
-    biosVersion: '2604',
-    ramCatalogId: 'ddr5-6000-cl30',
-    ramType: 'DDR5',
-    ramSpeedMts: 6000,
-    ramTimings: '30-36-36-76',
-    ramChannels: 'Dual Channel (2 DIMMs)',
-    ramEcc: false,
-    storageSpec: 'PCIe 4.0 x4 NVMe SSD',
-    psuSpec: 'ATX 3.0 1000W (80+ Gold, 12VHPWR 600W)',
-    osVersion: 'Windows 11 Pro 24H2',
-    powerPlan: 'High Performance',
-    chassisCooling: 'Closed Mid-Tower (360mm AIO)',
-  },
-]
+const simProfiles: HardwareProfile[] = []
 
 const simPresets: SuitePreset[] = [
   {
@@ -488,49 +390,7 @@ const SIM_PAIRS: SimComparisonSeed[] = [
   { presetId: 'GAME-CS2-1440P', presetName: 'Counter-Strike 2 — 1440p Native', moduleType: 'gaming', metricLabel: 'Average FPS', unit: 'FPS', higherIsBetter: true, aVal: 242.0, bVal: 318.0, aEff: 0.85, bEff: 1.37, effLabel: 'FPS/W', aCv: 2.8, bCv: 1.7, aBackend: 'Vulkan', bBackend: 'Vulkan' },
 ]
 
-const simRuns: RunListItem[] = SIM_PAIRS.flatMap((pair, idx) => {
-  const baseTs = Date.now() - (SIM_PAIRS.length - idx) * 600_000
-  return [
-    {
-      id: `sim-run-a-${pair.presetId}`,
-      profileId: 'card-a-rx6950xt',
-      profileLabel: 'Radeon RX 6950 XT',
-      presetId: pair.presetId,
-      presetName: pair.presetName,
-      moduleType: pair.moduleType,
-      status: 'completed',
-      isWarmup: false,
-      iterationIndex: 3,
-      startedAtUtc: new Date(baseTs).toISOString(),
-      endedAtUtc: new Date(baseTs + 45_000).toISOString(),
-      primaryMetricLabel: pair.metricLabel,
-      primaryMetricValue: pair.aVal,
-      efficiencyLabel: pair.effLabel,
-      efficiencyValue: pair.aEff,
-      cvPct: pair.aCv,
-      errorMessage: null,
-    },
-    {
-      id: `sim-run-b-${pair.presetId}`,
-      profileId: 'card-b-rtx4080s',
-      profileLabel: 'GeForce RTX 4080 Super',
-      presetId: pair.presetId,
-      presetName: pair.presetName,
-      moduleType: pair.moduleType,
-      status: 'completed',
-      isWarmup: false,
-      iterationIndex: 3,
-      startedAtUtc: new Date(baseTs + 120_000).toISOString(),
-      endedAtUtc: new Date(baseTs + 150_000).toISOString(),
-      primaryMetricLabel: pair.metricLabel,
-      primaryMetricValue: pair.bVal,
-      efficiencyLabel: pair.effLabel,
-      efficiencyValue: pair.bEff,
-      cvPct: pair.bCv,
-      errorMessage: null,
-    },
-  ]
-})
+const simRuns: RunListItem[] = []
 
 let simSeq = 0
 let simHeat = 0
@@ -1200,6 +1060,37 @@ export const bridge = {
   async exportReport(baselineId: string, challengerId: string, format: ExportFormat): Promise<string> {
     if (isTauriRuntime()) return invoke('export_report', { baselineId, challengerId, format })
     return formatSimExport(buildSimComparison(baselineId, challengerId), format)
+  },
+
+  async detectSystemInfo(): Promise<DetectedSystemInfo> {
+    if (isTauriRuntime()) return invoke('detect_system_info')
+    return {
+      gpuVendor: null,
+      gpuName: null,
+      vramMb: null,
+      driverVersion: null,
+      cpuVendor: null,
+      cpuName: null,
+      cpuCores: null,
+      cpuThreads: null,
+      motherboardModel: null,
+      biosVersion: null,
+      ramGb: null,
+      ramType: null,
+      ramSpeedMts: null,
+      ramChannels: null,
+      ramEcc: null,
+      storageSpec: null,
+      osVersion: null,
+      powerPlan: null,
+      hagsEnabled: null,
+      displays: [],
+    }
+  },
+
+  async detectDisplays(): Promise<DetectedDisplay[]> {
+    if (isTauriRuntime()) return invoke('detect_displays')
+    return []
   },
 
   async seedDemoData(): Promise<number> {

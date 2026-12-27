@@ -5,6 +5,7 @@ import type {
   ComparisonReport,
   CreateProfileInput,
   DbDiagnostics,
+  DetectedSystemInfo,
   ElevationStatus,
   EndpointHealth,
   ExportFormat,
@@ -24,7 +25,7 @@ import type {
 export interface ProfileBuilderDraft {
   mode: 'create' | 'edit'
   editingProfileId: string | null
-  initialTab: 'builder' | 'gpus' | 'cpus' | 'chipsets' | 'memory' | 'platform'
+  initialTab: 'builder' | 'gpus' | 'cpus' | 'chipsets' | 'memory'
   gpuCatalogId?: string
   cpuCatalogId?: string
   chipsetId?: string
@@ -34,7 +35,7 @@ export interface ProfileBuilderDraft {
 const VIEW_TITLES: Record<ViewId, string> = {
   dashboard: 'Overview',
   monitor: 'Run',
-  suite: 'Suites',
+  suite: 'Benchmarks',
   history: 'Results',
   catalog: 'Hardware',
   compare: 'Compare',
@@ -48,9 +49,11 @@ const runtimeMode = ref<'tauri' | 'browser'>(isTauriRuntime() ? 'tauri' : 'brows
 
 const profiles = ref<HardwareProfile[]>([])
 const catalog = ref<HardwareCatalog | null>(null)
-const activeProfileId = ref<string>('card-a-rx6950xt')
-const baselineProfileId = ref<string>('card-a-rx6950xt')
-const challengerProfileId = ref<string>('card-b-rtx4080s')
+const detectedSystem = ref<DetectedSystemInfo | null>(null)
+const detectingSystem = ref(false)
+const activeProfileId = ref<string>('')
+const baselineProfileId = ref<string>('')
+const challengerProfileId = ref<string>('')
 
 const catalogTab = ref<ProfileBuilderDraft['initialTab']>('builder')
 const profileBuilderDraft = ref<ProfileBuilderDraft | null>(null)
@@ -120,6 +123,8 @@ const store = reactive({
   runtimeMode,
   profiles,
   catalog,
+  detectedSystem,
+  detectingSystem,
   catalogTab,
   profileBuilderDraft,
   activeProfileId,
@@ -186,12 +191,131 @@ const store = reactive({
 
       profiles.value = loadedProfiles
       catalog.value = loadedCatalog
-      if (loadedProfiles[0]) {
-        activeProfileId.value = loadedProfiles[0].id
-        baselineProfileId.value = loadedProfiles[0].id
+
+      if (isTauriRuntime()) {
+        try {
+          const detected = await bridge.detectSystemInfo()
+          detectedSystem.value = detected
+          if (profiles.value.length === 0) {
+            const primaryDisplay = detected.displays[0]?.spec || '-'
+            const secondaryDisplay = detected.displays[1]?.spec || undefined
+            const hdrEnabled = detected.displays[0]?.hdrEnabled ?? false
+            const created = await bridge.createProfile({
+              label: detected.gpuName || 'Detected System',
+              gpuVendor: detected.gpuVendor || '-',
+              gpuName: detected.gpuName || '-',
+              vramMb: detected.vramMb ?? 0,
+              driverVersion: detected.driverVersion || '-',
+              vbios: null,
+              cpuName: detected.cpuName || '-',
+              ramGb: detected.ramGb ?? 0,
+              rebarEnabled: false,
+              hagsEnabled: detected.hagsEnabled ?? false,
+              monitorConfigJson: JSON.stringify({
+                primary: primaryDisplay,
+                secondary: secondaryDisplay,
+                hdrEnabled,
+                vrrMode: '-',
+              }),
+              ambientTempC: null,
+              notes: 'Auto-detected from local system.',
+              gpuCatalogId: null,
+              gpuArchitecture: null,
+              gpuMemoryType: null,
+              gpuMemoryBusBit: null,
+              gpuMemoryBandwidthGbps: null,
+              gpuPcieInterface: null,
+              gpuTdpW: null,
+              gpuFp8Native: false,
+              cpuCatalogId: null,
+              cpuVendor: detected.cpuVendor,
+              cpuArchitecture: null,
+              cpuSocket: null,
+              cpuCores: detected.cpuCores,
+              cpuThreads: detected.cpuThreads,
+              chipsetId: null,
+              chipsetName: null,
+              motherboardModel: detected.motherboardModel,
+              biosVersion: detected.biosVersion,
+              ramCatalogId: null,
+              ramType: detected.ramType,
+              ramSpeedMts: detected.ramSpeedMts,
+              ramTimings: null,
+              ramChannels: detected.ramChannels,
+              ramEcc: detected.ramEcc ?? false,
+              storageSpec: detected.storageSpec,
+              psuSpec: null,
+              osVersion: detected.osVersion,
+              powerPlan: detected.powerPlan,
+              chassisCooling: null,
+            })
+            profiles.value = [created]
+          } else {
+            const p = profiles.value[0]!
+            const updated = await bridge.updateProfile(p.id, {
+              label: p.label && p.label !== '-' ? p.label : (detected.gpuName || 'Detected System'),
+              gpuVendor: detected.gpuVendor || p.gpuVendor || '-',
+              gpuName: detected.gpuName || p.gpuName || '-',
+              vramMb: detected.vramMb ?? p.vramMb ?? 0,
+              driverVersion: detected.driverVersion || p.driverVersion || '-',
+              vbios: p.vbios,
+              cpuName: detected.cpuName || p.cpuName || '-',
+              ramGb: detected.ramGb ?? p.ramGb ?? 0,
+              rebarEnabled: p.rebarEnabled,
+              hagsEnabled: detected.hagsEnabled ?? p.hagsEnabled,
+              monitorConfigJson: detected.displays.length
+                ? JSON.stringify({
+                    primary: detected.displays[0]?.spec || '-',
+                    secondary: detected.displays[1]?.spec || undefined,
+                    hdrEnabled: detected.displays[0]?.hdrEnabled ?? false,
+                    vrrMode: '-',
+                  })
+                : p.monitorConfigJson,
+              ambientTempC: p.ambientTempC,
+              notes: p.notes,
+              gpuCatalogId: p.gpuCatalogId,
+              gpuArchitecture: p.gpuArchitecture,
+              gpuMemoryType: p.gpuMemoryType,
+              gpuMemoryBusBit: p.gpuMemoryBusBit,
+              gpuMemoryBandwidthGbps: p.gpuMemoryBandwidthGbps,
+              gpuPcieInterface: p.gpuPcieInterface,
+              gpuTdpW: p.gpuTdpW,
+              gpuFp8Native: p.gpuFp8Native,
+              cpuCatalogId: p.cpuCatalogId,
+              cpuVendor: detected.cpuVendor || p.cpuVendor,
+              cpuArchitecture: p.cpuArchitecture,
+              cpuSocket: p.cpuSocket,
+              cpuCores: detected.cpuCores ?? p.cpuCores,
+              cpuThreads: detected.cpuThreads ?? p.cpuThreads,
+              chipsetId: p.chipsetId,
+              chipsetName: p.chipsetName,
+              motherboardModel: detected.motherboardModel || p.motherboardModel,
+              biosVersion: detected.biosVersion || p.biosVersion,
+              ramCatalogId: p.ramCatalogId,
+              ramType: detected.ramType || p.ramType,
+              ramSpeedMts: detected.ramSpeedMts ?? p.ramSpeedMts,
+              ramTimings: p.ramTimings,
+              ramChannels: detected.ramChannels || p.ramChannels,
+              ramEcc: detected.ramEcc ?? p.ramEcc,
+              storageSpec: detected.storageSpec || p.storageSpec,
+              psuSpec: p.psuSpec,
+              osVersion: detected.osVersion || p.osVersion,
+              powerPlan: detected.powerPlan || p.powerPlan,
+              chassisCooling: p.chassisCooling,
+            })
+            profiles.value = profiles.value.map((x) => (x.id === updated.id ? updated : x))
+          }
+        } catch {
+          // Detection failure leaves profile state untouched without inventing defaults
+        }
       }
-      if (loadedProfiles[1]) {
-        challengerProfileId.value = loadedProfiles[1].id
+
+      if (profiles.value[0]) {
+        activeProfileId.value = profiles.value[0].id
+        baselineProfileId.value = profiles.value[0].id
+      }
+      if (profiles.value[1]) {
+        challengerProfileId.value = profiles.value[1].id
       }
       presets.value = loadedPresets
       runs.value = loadedRuns
@@ -222,6 +346,9 @@ const store = reactive({
           orchestratorState.value = nextState
           if (nextState.phase === 'complete' || nextState.phase === 'aborted' || nextState.phase === 'failed') {
             await store.refreshRunsAndCompare()
+            if (nextState.phase === 'complete') {
+              setActiveView('history')
+            }
           }
         })
         await bridge.onRunToken((chunk) => {
@@ -233,6 +360,16 @@ const store = reactive({
       }
     } finally {
       loading.value = false
+    }
+  },
+  detectSystemInfo: async (): Promise<DetectedSystemInfo> => {
+    detectingSystem.value = true
+    try {
+      const info = await bridge.detectSystemInfo()
+      detectedSystem.value = info
+      return info
+    } finally {
+      detectingSystem.value = false
     }
   },
   openProfileBuilder: (draft: Omit<ProfileBuilderDraft, 'initialTab'> = { mode: 'create', editingProfileId: null }) => {

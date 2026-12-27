@@ -462,6 +462,39 @@ export interface DbDiagnostics {
   catalogCounts: CatalogCounts
 }
 
+export interface DetectedDisplay {
+  deviceName: string
+  width: number
+  height: number
+  refreshHz: number
+  isPrimary: boolean
+  hdrEnabled: boolean | null
+  spec: string
+}
+
+export interface DetectedSystemInfo {
+  gpuVendor: string | null
+  gpuName: string | null
+  vramMb: number | null
+  driverVersion: string | null
+  cpuVendor: string | null
+  cpuName: string | null
+  cpuCores: number | null
+  cpuThreads: number | null
+  motherboardModel: string | null
+  biosVersion: string | null
+  ramGb: number | null
+  ramType: string | null
+  ramSpeedMts: number | null
+  ramChannels: string | null
+  ramEcc: boolean | null
+  storageSpec: string | null
+  osVersion: string | null
+  powerPlan: string | null
+  hagsEnabled: boolean | null
+  displays: DetectedDisplay[]
+}
+
 export interface ImportPresentMonInput {
   profileId: string
   presetId: string
