@@ -20,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -51,14 +51,18 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           DISPATCH_MODE: ${{ github.event.inputs.mode }}
+          GITHUB_REF: ${{ github.ref }}
           BEFORE_SHA: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          GITHUB_API_URL: ${{ github.api_url }}
         run: |
           node - <<'EOF'
           const fs = require('node:fs');
           const { spawnSync } = require('node:child_process');
 
-          const semverRe = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+          const semverRe = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 
           function parseSemver(raw) {
             if (typeof raw !== 'string') {
@@ -79,6 +83,7 @@ jobs:
               minor: BigInt(m[2]),
               patch: BigInt(m[3]),
               pre,
+              build: m[5] || '',
             };
           }
 
@@ -124,78 +129,132 @@ jobs:
             return git(['cat-file', '-e', `${ref}^{commit}`]).status === 0;
           }
 
-          const eventName = process.env.EVENT_NAME || '';
-          const dispatchMode = process.env.DISPATCH_MODE || 'release';
-          const beforeSha = process.env.BEFORE_SHA || '';
-          const headSha = process.env.HEAD_SHA || '';
+          (async () => {
+            const eventName = process.env.EVENT_NAME || '';
+            const dispatchMode = process.env.DISPATCH_MODE || 'release';
+            const githubRef = process.env.GITHUB_REF || '';
+            const beforeSha = process.env.BEFORE_SHA || '';
+            const headSha = process.env.HEAD_SHA || '';
+            const ghToken = process.env.GH_TOKEN || '';
+            const repo = process.env.REPO || '';
+            const apiUrl = (process.env.GITHUB_API_URL || 'https://api.github.com').replace(/\/+$/, '');
 
-          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-          const newVersion = pkg.version;
-          const parsed = parseSemver(newVersion);
-          const tag = `v${newVersion}`;
-          const prerelease = parsed.pre.length > 0;
+            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            const newVersion = pkg.version;
+            const parsed = parseSemver(newVersion);
+            const tag = `v${newVersion}`;
+            const prerelease = parsed.pre.length > 0;
 
-          setOutput('version', newVersion);
-          setOutput('tag', tag);
-          setOutput('prerelease', String(prerelease));
-          setOutput('commit_sha', headSha);
+            setOutput('version', newVersion);
+            setOutput('tag', tag);
+            setOutput('prerelease', String(prerelease));
+            setOutput('commit_sha', headSha);
 
-          if (eventName === 'workflow_dispatch' && dispatchMode === 'dry-run') {
-            console.log(`Dry-run mode requested for ${tag}; skipping tag/release creation.`);
-            setOutput('should_release', 'false');
-            setOutput('dry_run', 'true');
-            process.exit(0);
-          }
+            if (eventName === 'workflow_dispatch' && dispatchMode === 'dry-run') {
+              console.log(`Dry-run mode requested for ${tag} on ${githubRef}; skipping tag/release creation.`);
+              setOutput('should_release', 'false');
+              setOutput('dry_run', 'true');
+              return;
+            }
 
-          setOutput('dry_run', 'false');
+            if (eventName === 'workflow_dispatch' && githubRef !== 'refs/heads/main') {
+              throw new Error(
+                `Release dispatch is restricted to refs/heads/main (got "${githubRef}"). Use mode: dry-run on feature branches.`
+              );
+            }
 
-          const localTag = git(['rev-parse', '-q', '--verify', `refs/tags/${tag}`]);
-          const remoteTag = git(['ls-remote', '--exit-code', '--tags', 'origin', `refs/tags/${tag}`]);
-          if (remoteTag.status !== 0 && remoteTag.status !== 2) {
-            throw new Error(`Failed checking remote tag ${tag}: ${remoteTag.stderr || remoteTag.stdout}`);
-          }
-          if (localTag.status === 0 || remoteTag.status === 0) {
-            console.log(`Tag ${tag} already exists; skipping auto-release.`);
-            setOutput('should_release', 'false');
-            process.exit(0);
-          }
+            setOutput('dry_run', 'false');
 
-          if (eventName === 'workflow_dispatch') {
-            console.log(`Manual release dispatch for new tag ${tag} at ${headSha}.`);
-            setOutput('should_release', 'true');
-            process.exit(0);
-          }
+            const remoteTag = git(['ls-remote', '--exit-code', '--tags', 'origin', `refs/tags/${tag}`]);
+            if (remoteTag.status !== 0 && remoteTag.status !== 2) {
+              throw new Error(`Failed checking remote tag ${tag}: ${remoteTag.stderr || remoteTag.stdout}`);
+            }
 
-          const prevRef = commitExists(beforeSha)
-            ? beforeSha
-            : commitExists(`${headSha}~1`)
-              ? `${headSha}~1`
-              : '';
+            const tagExists = remoteTag.status === 0;
+            if (tagExists) {
+              const fetchRes = git(['fetch', '--no-tags', '--force', 'origin', `refs/tags/${tag}:refs/tags/${tag}`]);
+              if (fetchRes.status !== 0) {
+                throw new Error(`Failed fetching remote tag ${tag}: ${fetchRes.stderr || fetchRes.stdout}`);
+              }
+              const peelRes = git(['rev-parse', `${tag}^{commit}`]);
+              if (peelRes.status !== 0) {
+                throw new Error(`Failed resolving tag ${tag} to a commit: ${peelRes.stderr || peelRes.stdout}`);
+              }
+              const tagCommit = peelRes.stdout.trim();
+              if (tagCommit !== headSha) {
+                const msg = `Tag ${tag} already exists on commit ${tagCommit}, not target commit ${headSha}.`;
+                if (eventName === 'workflow_dispatch') {
+                  throw new Error(msg);
+                }
+                console.log(`${msg} Skipping auto-release.`);
+                setOutput('should_release', 'false');
+                return;
+              }
 
-          if (!prevRef) {
-            console.log('No previous commit available to compare package.json; skipping auto-release.');
-            setOutput('should_release', 'false');
-            process.exit(0);
-          }
+              const releaseUrl = `${apiUrl}/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`;
+              const res = await fetch(releaseUrl, {
+                headers: {
+                  Accept: 'application/vnd.github+json',
+                  Authorization: `Bearer ${ghToken}`,
+                  'X-GitHub-Api-Version': '2022-11-28',
+                },
+              });
 
-          const prevPkgRes = git(['show', `${prevRef}:package.json`]);
-          if (prevPkgRes.status !== 0) {
-            console.log(`package.json not present at ${prevRef}; skipping auto-release.`);
-            setOutput('should_release', 'false');
-            process.exit(0);
-          }
+              if (res.status === 200) {
+                console.log(`Published release already exists for ${tag} at ${headSha}; skipping.`);
+                setOutput('should_release', 'false');
+                return;
+              }
+              if (res.status !== 404) {
+                const body = await res.text();
+                throw new Error(`Failed checking release status for ${tag}: HTTP ${res.status} ${body}`);
+              }
 
-          const prevPkg = JSON.parse(prevPkgRes.stdout);
-          const oldVersion = prevPkg.version;
-          const cmp = compareSemver(newVersion, oldVersion);
+              console.log(`Tag ${tag} points to ${headSha} with a missing or draft release; allowing recovery.`);
+              if (eventName === 'workflow_dispatch') {
+                setOutput('should_release', 'true');
+                return;
+              }
+            } else if (eventName === 'workflow_dispatch') {
+              console.log(`Manual release dispatch for new tag ${tag} at ${headSha}.`);
+              setOutput('should_release', 'true');
+              return;
+            }
 
-          if (cmp > 0) {
-            console.log(`Version upgrade detected: ${oldVersion} -> ${newVersion} (tag ${tag}).`);
-            setOutput('should_release', 'true');
-          } else {
-            console.log(`No version upgrade detected (${oldVersion} -> ${newVersion}); skipping auto-release.`);
-            setOutput('should_release', 'false');
-          }
+            const prevRef = commitExists(beforeSha)
+              ? beforeSha
+              : commitExists(`${headSha}~1`)
+                ? `${headSha}~1`
+                : '';
+
+            if (!prevRef) {
+              console.log('No previous commit available to compare package.json; skipping auto-release.');
+              setOutput('should_release', 'false');
+              return;
+            }
+
+            const prevPkgRes = git(['show', `${prevRef}:package.json`]);
+            if (prevPkgRes.status !== 0) {
+              console.log(`package.json not present at ${prevRef}; skipping auto-release.`);
+              setOutput('should_release', 'false');
+              return;
+            }
+
+            const prevPkg = JSON.parse(prevPkgRes.stdout);
+            const oldVersion = prevPkg.version;
+            const cmp = compareSemver(newVersion, oldVersion);
+
+            if (cmp > 0) {
+              console.log(`Version upgrade detected: ${oldVersion} -> ${newVersion} (tag ${tag}).`);
+              setOutput('should_release', 'true');
+            } else {
+              console.log(`No version upgrade detected (${oldVersion} -> ${newVersion}); skipping auto-release.`);
+              setOutput('should_release', 'false');
+            }
+          })().catch((err) => {
+            console.error(err);
+            process.exit(1);
+          });
           EOF
 
   create-release:
@@ -236,7 +295,13 @@ jobs:
             git push origin "refs/tags/${TAG}"
             echo "Created and pushed annotated tag ${TAG} at ${COMMIT_SHA}."
           elif [ "$rc" -eq 0 ]; then
-            echo "Tag ${TAG} already exists on origin; continuing to release lookup."
+            git fetch --no-tags --force origin "refs/tags/${TAG}:refs/tags/${TAG}"
+            tag_commit="$(git rev-parse "${TAG}^{commit}")"
+            if [ "$tag_commit" != "$COMMIT_SHA" ]; then
+              echo "::error::Existing tag ${TAG} points to ${tag_commit}, not target commit ${COMMIT_SHA}; aborting."
+              exit 1
+            fi
+            echo "Verified existing tag ${TAG} points to ${COMMIT_SHA}; continuing to release lookup."
           else
             echo "::error::Failed checking remote tag ${TAG} (exit ${rc})."
             exit "$rc"
@@ -339,10 +404,32 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Write Tauri version override config
+        shell: bash
         env:
           RELEASE_VERSION: ${{ needs.detect-version.outputs.version }}
+          PRERELEASE: ${{ needs.detect-version.outputs.prerelease }}
+          RUNNER_OS: ${{ runner.os }}
         run: |
-          node -e "require('node:fs').writeFileSync('.tauri-version-override.json', JSON.stringify({ version: process.env.RELEASE_VERSION }))"
+          node - <<'EOF'
+          const fs = require('node:fs');
+          const version = process.env.RELEASE_VERSION;
+          const isWindows = process.env.RUNNER_OS === 'Windows';
+          const isPrerelease = process.env.PRERELEASE === 'true';
+          const cfg = { version };
+          if (isWindows) {
+            if (isPrerelease) {
+              // WiX MSI rejects non-numeric prereleases (e.g. 0.2.0-beta.1); ship NSIS installer for Windows prereleases.
+              cfg.bundle = { targets: ['nsis'] };
+            } else if (version.includes('+')) {
+              const [core, build] = version.split('+');
+              const numericBuild = /^\d+$/.test(build) && Number(build) <= 65535;
+              if (!numericBuild) {
+                cfg.bundle = { windows: { wix: { version: core } } };
+              }
+            }
+          }
+          fs.writeFileSync('.tauri-version-override.json', JSON.stringify(cfg, null, 2));
+          EOF
 
       - name: Build and upload Tauri installers
         uses: tauri-apps/tauri-action@v1
