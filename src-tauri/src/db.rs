@@ -1,7 +1,10 @@
+use crate::catalog::load_embedded_catalog;
 use crate::models::{
-    AppSettings, BenchmarkRun, ComfyUiSample, ComparisonReport, CreateProfileInput, DbDiagnostics,
-    GamingCapture, HardwareProfile, LlmSample, ModuleType, PresetComparisonRow, PreswapStep,
-    RunDetail, RunListItem, RunStatus, SuitePreset, TelemetrySample,
+    AppSettings, BenchmarkRun, CatalogChipset, CatalogCounts, CatalogCpu, CatalogGpu,
+    CatalogMemoryKit, CatalogPlatformOption, CatalogPlatformOptions, ComfyUiSample,
+    ComparisonReport, CreateProfileInput, DbDiagnostics, GamingCapture, HardwareCatalog,
+    HardwareProfile, LlmSample, ModuleType, PresetComparisonRow, PreswapStep, RunDetail,
+    RunListItem, RunStatus, SuitePreset, TelemetrySample,
 };
 use crate::stats::{compute_ab_delta, compute_stats};
 use chrono::Utc;
@@ -80,7 +83,105 @@ impl Database {
                 monitor_config_json TEXT NOT NULL,
                 ambient_temp_c REAL,
                 notes TEXT,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                gpu_catalog_id TEXT,
+                gpu_architecture TEXT,
+                gpu_memory_type TEXT,
+                gpu_memory_bus_bit INTEGER,
+                gpu_memory_bandwidth_gbps REAL,
+                gpu_pcie_interface TEXT,
+                gpu_tdp_w INTEGER,
+                gpu_fp8_native INTEGER DEFAULT 0 NOT NULL,
+                cpu_catalog_id TEXT,
+                cpu_vendor TEXT,
+                cpu_architecture TEXT,
+                cpu_socket TEXT,
+                cpu_cores INTEGER,
+                cpu_threads INTEGER,
+                chipset_id TEXT,
+                chipset_name TEXT,
+                motherboard_model TEXT,
+                bios_version TEXT,
+                ram_catalog_id TEXT,
+                ram_type TEXT,
+                ram_speed_mts INTEGER,
+                ram_timings TEXT,
+                ram_channels TEXT,
+                ram_ecc INTEGER DEFAULT 0 NOT NULL,
+                storage_spec TEXT,
+                psu_spec TEXT,
+                os_version TEXT,
+                power_plan TEXT,
+                chassis_cooling TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS catalog_gpus (
+                id TEXT PRIMARY KEY,
+                vendor TEXT NOT NULL,
+                family TEXT NOT NULL,
+                model_name TEXT NOT NULL,
+                architecture TEXT NOT NULL,
+                vram_mb INTEGER NOT NULL,
+                memory_type TEXT NOT NULL,
+                memory_bus_bit INTEGER NOT NULL,
+                memory_bandwidth_gbps REAL NOT NULL,
+                pcie_interface TEXT NOT NULL,
+                tdp_w INTEGER NOT NULL,
+                fp8_native INTEGER NOT NULL,
+                preferred_backend TEXT NOT NULL,
+                release_year INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS catalog_cpus (
+                id TEXT PRIMARY KEY,
+                vendor TEXT NOT NULL,
+                family TEXT NOT NULL,
+                model_name TEXT NOT NULL,
+                architecture TEXT NOT NULL,
+                socket TEXT NOT NULL,
+                cores INTEGER NOT NULL,
+                threads INTEGER NOT NULL,
+                base_clock_ghz REAL NOT NULL,
+                boost_clock_ghz REAL NOT NULL,
+                l3_cache_mb INTEGER NOT NULL,
+                tdp_w INTEGER NOT NULL,
+                supported_memory TEXT NOT NULL,
+                pcie_version TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS catalog_chipsets (
+                id TEXT PRIMARY KEY,
+                vendor TEXT NOT NULL,
+                name TEXT NOT NULL,
+                socket TEXT NOT NULL,
+                pcie_gpu_gen TEXT NOT NULL,
+                pcie_nvme_gen TEXT NOT NULL,
+                memory_types_json TEXT NOT NULL,
+                max_memory_channels INTEGER NOT NULL,
+                supports_rebar INTEGER NOT NULL,
+                notes TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS catalog_memory (
+                id TEXT PRIMARY KEY,
+                label TEXT NOT NULL,
+                mem_type TEXT NOT NULL,
+                speed_mts INTEGER NOT NULL,
+                cas_latency INTEGER NOT NULL,
+                timings TEXT NOT NULL,
+                bandwidth_gbps_dual REAL NOT NULL,
+                form_factor TEXT NOT NULL,
+                ecc INTEGER NOT NULL,
+                profile_standard TEXT NOT NULL,
+                capacities_json TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS catalog_platform_options (
+                category TEXT NOT NULL,
+                id TEXT NOT NULL,
+                label TEXT NOT NULL,
+                spec TEXT NOT NULL,
+                PRIMARY KEY (category, id)
             );
 
             CREATE TABLE IF NOT EXISTS suite_presets (
@@ -214,11 +315,140 @@ impl Database {
                 ON telemetry_samples(run_id, elapsed_ms);
             ",
         )
-        .map_err(|e| format!("Failed to initialize SQLite schema: {e}"))
+        .map_err(|e| format!("Failed to initialize SQLite schema: {e}"))?;
+
+        Self::migrate_hardware_profiles(&conn)
+    }
+
+    /// Idempotently adds comprehensive hardware columns to pre-existing 15-column SQLite DBs.
+    fn migrate_hardware_profiles(conn: &Connection) -> Result<(), String> {
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(hardware_profiles)")
+            .map_err(|e| e.to_string())?;
+        let existing: std::collections::HashSet<String> = stmt
+            .query_map([], |r| r.get::<_, String>(1))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        drop(stmt);
+
+        let columns = [
+            ("gpu_catalog_id", "TEXT"),
+            ("gpu_architecture", "TEXT"),
+            ("gpu_memory_type", "TEXT"),
+            ("gpu_memory_bus_bit", "INTEGER"),
+            ("gpu_memory_bandwidth_gbps", "REAL"),
+            ("gpu_pcie_interface", "TEXT"),
+            ("gpu_tdp_w", "INTEGER"),
+            ("gpu_fp8_native", "INTEGER DEFAULT 0 NOT NULL"),
+            ("cpu_catalog_id", "TEXT"),
+            ("cpu_vendor", "TEXT"),
+            ("cpu_architecture", "TEXT"),
+            ("cpu_socket", "TEXT"),
+            ("cpu_cores", "INTEGER"),
+            ("cpu_threads", "INTEGER"),
+            ("chipset_id", "TEXT"),
+            ("chipset_name", "TEXT"),
+            ("motherboard_model", "TEXT"),
+            ("bios_version", "TEXT"),
+            ("ram_catalog_id", "TEXT"),
+            ("ram_type", "TEXT"),
+            ("ram_speed_mts", "INTEGER"),
+            ("ram_timings", "TEXT"),
+            ("ram_channels", "TEXT"),
+            ("ram_ecc", "INTEGER DEFAULT 0 NOT NULL"),
+            ("storage_spec", "TEXT"),
+            ("psu_spec", "TEXT"),
+            ("os_version", "TEXT"),
+            ("power_plan", "TEXT"),
+            ("chassis_cooling", "TEXT"),
+        ];
+
+        for (col, col_type) in columns {
+            if !existing.contains(col) {
+                conn.execute(
+                    &format!("ALTER TABLE hardware_profiles ADD COLUMN {col} {col_type}"),
+                    [],
+                )
+                .map_err(|e| format!("Failed migrating column {col}: {e}"))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn seed_catalog(conn: &Connection) -> Result<(), String> {
+        let cat = load_embedded_catalog()?;
+        for g in &cat.gpus {
+            conn.execute(
+                "INSERT OR REPLACE INTO catalog_gpus (id, vendor, family, model_name, architecture, vram_mb, memory_type, memory_bus_bit, memory_bandwidth_gbps, pcie_interface, tdp_w, fp8_native, preferred_backend, release_year)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                params![
+                    g.id, g.vendor, g.family, g.model_name, g.architecture, g.vram_mb,
+                    g.memory_type, g.memory_bus_bit, g.memory_bandwidth_gbps, g.pcie_interface,
+                    g.tdp_w, if g.fp8_native { 1 } else { 0 }, g.preferred_backend, g.release_year
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        for c in &cat.cpus {
+            conn.execute(
+                "INSERT OR REPLACE INTO catalog_cpus (id, vendor, family, model_name, architecture, socket, cores, threads, base_clock_ghz, boost_clock_ghz, l3_cache_mb, tdp_w, supported_memory, pcie_version)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                params![
+                    c.id, c.vendor, c.family, c.model_name, c.architecture, c.socket,
+                    c.cores, c.threads, c.base_clock_ghz, c.boost_clock_ghz, c.l3_cache_mb,
+                    c.tdp_w, c.supported_memory, c.pcie_version
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        for ch in &cat.chipsets {
+            let mem_json = serde_json::to_string(&ch.memory_types).map_err(|e| e.to_string())?;
+            conn.execute(
+                "INSERT OR REPLACE INTO catalog_chipsets (id, vendor, name, socket, pcie_gpu_gen, pcie_nvme_gen, memory_types_json, max_memory_channels, supports_rebar, notes)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    ch.id, ch.vendor, ch.name, ch.socket, ch.pcie_gpu_gen, ch.pcie_nvme_gen,
+                    mem_json, ch.max_memory_channels, if ch.supports_rebar { 1 } else { 0 }, ch.notes
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        for m in &cat.memory_kits {
+            let cap_json = serde_json::to_string(&m.capacities_gb).map_err(|e| e.to_string())?;
+            conn.execute(
+                "INSERT OR REPLACE INTO catalog_memory (id, label, mem_type, speed_mts, cas_latency, timings, bandwidth_gbps_dual, form_factor, ecc, profile_standard, capacities_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                params![
+                    m.id, m.label, m.mem_type, m.speed_mts, m.cas_latency, m.timings,
+                    m.bandwidth_gbps_dual, m.form_factor, if m.ecc { 1 } else { 0 },
+                    m.profile_standard, cap_json
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        let insert_opts = |category: &str, items: &[CatalogPlatformOption]| -> Result<(), String> {
+            for item in items {
+                conn.execute(
+                    "INSERT OR REPLACE INTO catalog_platform_options (category, id, label, spec) VALUES (?1, ?2, ?3, ?4)",
+                    params![category, item.id, item.label, item.spec],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        };
+        insert_opts("storage", &cat.platform_options.storage)?;
+        insert_opts("psus", &cat.platform_options.psus)?;
+        insert_opts("displays", &cat.platform_options.displays)?;
+        insert_opts("os_configs", &cat.platform_options.os_configs)?;
+        insert_opts("cooling_options", &cat.platform_options.cooling_options)?;
+        Ok(())
     }
 
     fn seed_defaults(&self) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+
+        Self::seed_catalog(&conn)?;
 
         let profile_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM hardware_profiles", [], |r| r.get(0))
@@ -234,47 +464,63 @@ impl Database {
             .to_string();
             let now = Utc::now().to_rfc3339();
             conn.execute(
-                "INSERT INTO hardware_profiles (id, label, gpu_vendor, gpu_name, vram_mb, driver_version, vbios, cpu_name, ram_gb, rebar_enabled, hags_enabled, monitor_config_json, ambient_temp_c, notes, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                "INSERT INTO hardware_profiles (
+                    id, label, gpu_vendor, gpu_name, vram_mb, driver_version, vbios, cpu_name, ram_gb,
+                    rebar_enabled, hags_enabled, monitor_config_json, ambient_temp_c, notes, created_at,
+                    gpu_catalog_id, gpu_architecture, gpu_memory_type, gpu_memory_bus_bit, gpu_memory_bandwidth_gbps, gpu_pcie_interface, gpu_tdp_w, gpu_fp8_native,
+                    cpu_catalog_id, cpu_vendor, cpu_architecture, cpu_socket, cpu_cores, cpu_threads,
+                    chipset_id, chipset_name, motherboard_model, bios_version,
+                    ram_catalog_id, ram_type, ram_speed_mts, ram_timings, ram_channels, ram_ecc,
+                    storage_spec, psu_spec, os_version, power_plan, chassis_cooling
+                 ) VALUES (
+                    ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
+                    ?10, ?11, ?12, ?13, ?14, ?15,
+                    ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23,
+                    ?24, ?25, ?26, ?27, ?28, ?29,
+                    ?30, ?31, ?32, ?33,
+                    ?34, ?35, ?36, ?37, ?38, ?39,
+                    ?40, ?41, ?42, ?43, ?44
+                 )",
                 params![
-                    "card-a-rx6950xt",
-                    "Card A — RX 6950 XT",
-                    "AMD",
-                    "XFX Speedster MERC 319 AMD Radeon RX 6950 XT",
-                    16384,
-                    "Adrenalin 24.9.1",
-                    "020.004.000.015",
-                    "Workstation Host CPU (PCIe 4.0 x16)",
-                    32,
-                    1,
-                    1,
-                    monitor_json,
-                    22.5,
-                    "Baseline RDNA 2 16 GB GDDR6 profile prior to swap.",
-                    now
+                    "card-a-rx6950xt", "Card A — RX 6950 XT", "AMD", "XFX Speedster MERC 319 AMD Radeon RX 6950 XT", 16384,
+                    "Adrenalin 24.9.1", "020.004.000.015", "AMD Ryzen 7 9800X3D", 32,
+                    1, 1, monitor_json, 22.5, "Baseline RDNA 2 16 GB GDDR6 profile prior to swap.", now,
+                    "amd-rx-6950-xt", "RDNA 2", "GDDR6", 256, 576.0, "PCIe 4.0 x16", 335, 0,
+                    "amd-r7-9800x3d", "AMD", "Zen 5", "AM5", 8, 16,
+                    "amd-x670e", "AMD X670E", "Workstation AM5 ATX (PCIe 5.0)", "2604",
+                    "ddr5-6000-cl30", "DDR5", 6000, "30-36-36-76", "Dual Channel (2 DIMMs)", 0,
+                    "PCIe 4.0 x4 NVMe SSD", "ATX 3.0 1000W (80+ Gold, 12VHPWR 600W)", "Windows 11 Pro 24H2", "High Performance", "Closed Mid-Tower (360mm AIO)"
                 ],
             )
             .map_err(|e| e.to_string())?;
 
             conn.execute(
-                "INSERT INTO hardware_profiles (id, label, gpu_vendor, gpu_name, vram_mb, driver_version, vbios, cpu_name, ram_gb, rebar_enabled, hags_enabled, monitor_config_json, ambient_temp_c, notes, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                "INSERT INTO hardware_profiles (
+                    id, label, gpu_vendor, gpu_name, vram_mb, driver_version, vbios, cpu_name, ram_gb,
+                    rebar_enabled, hags_enabled, monitor_config_json, ambient_temp_c, notes, created_at,
+                    gpu_catalog_id, gpu_architecture, gpu_memory_type, gpu_memory_bus_bit, gpu_memory_bandwidth_gbps, gpu_pcie_interface, gpu_tdp_w, gpu_fp8_native,
+                    cpu_catalog_id, cpu_vendor, cpu_architecture, cpu_socket, cpu_cores, cpu_threads,
+                    chipset_id, chipset_name, motherboard_model, bios_version,
+                    ram_catalog_id, ram_type, ram_speed_mts, ram_timings, ram_channels, ram_ecc,
+                    storage_spec, psu_spec, os_version, power_plan, chassis_cooling
+                 ) VALUES (
+                    ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
+                    ?10, ?11, ?12, ?13, ?14, ?15,
+                    ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23,
+                    ?24, ?25, ?26, ?27, ?28, ?29,
+                    ?30, ?31, ?32, ?33,
+                    ?34, ?35, ?36, ?37, ?38, ?39,
+                    ?40, ?41, ?42, ?43, ?44
+                 )",
                 params![
-                    "card-b-rtx4080s",
-                    "Card B — RTX 4080 Super",
-                    "NVIDIA",
-                    "Zotac NVIDIA GeForce RTX 4080 Super",
-                    16384,
-                    "Game Ready / Studio 572.x",
-                    "95.03.44.00.89",
-                    "Workstation Host CPU (PCIe 4.0 x16)",
-                    32,
-                    1,
-                    1,
-                    monitor_json,
-                    22.5,
-                    "Challenger Ada Lovelace 16 GB GDDR6X profile (native FP8 Tensor Cores).",
-                    now
+                    "card-b-rtx4080s", "Card B — RTX 4080 Super", "NVIDIA", "Zotac NVIDIA GeForce RTX 4080 Super", 16384,
+                    "Game Ready / Studio 572.x", "95.03.44.00.89", "AMD Ryzen 7 9800X3D", 32,
+                    1, 1, monitor_json, 22.5, "Challenger Ada Lovelace 16 GB GDDR6X profile (native FP8 Tensor Cores).", now,
+                    "nv-rtx-4080-super", "Ada Lovelace", "GDDR6X", 256, 736.0, "PCIe 4.0 x16", 320, 1,
+                    "amd-r7-9800x3d", "AMD", "Zen 5", "AM5", 8, 16,
+                    "amd-x670e", "AMD X670E", "Workstation AM5 ATX (PCIe 5.0)", "2604",
+                    "ddr5-6000-cl30", "DDR5", 6000, "30-36-36-76", "Dual Channel (2 DIMMs)", 0,
+                    "PCIe 4.0 x4 NVMe SSD", "ATX 3.0 1000W (80+ Gold, 12VHPWR 600W)", "Windows 11 Pro 24H2", "High Performance", "Closed Mid-Tower (360mm AIO)"
                 ],
             )
             .map_err(|e| e.to_string())?;
@@ -613,7 +859,13 @@ impl Database {
         let conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
         let mut stmt = conn
             .prepare(
-                "SELECT id, label, gpu_vendor, gpu_name, vram_mb, driver_version, vbios, cpu_name, ram_gb, rebar_enabled, hags_enabled, monitor_config_json, ambient_temp_c, notes, created_at
+                "SELECT id, label, gpu_vendor, gpu_name, vram_mb, driver_version, vbios, cpu_name, ram_gb,
+                        rebar_enabled, hags_enabled, monitor_config_json, ambient_temp_c, notes, created_at,
+                        gpu_catalog_id, gpu_architecture, gpu_memory_type, gpu_memory_bus_bit, gpu_memory_bandwidth_gbps, gpu_pcie_interface, gpu_tdp_w, gpu_fp8_native,
+                        cpu_catalog_id, cpu_vendor, cpu_architecture, cpu_socket, cpu_cores, cpu_threads,
+                        chipset_id, chipset_name, motherboard_model, bios_version,
+                        ram_catalog_id, ram_type, ram_speed_mts, ram_timings, ram_channels, ram_ecc,
+                        storage_spec, psu_spec, os_version, power_plan, chassis_cooling
                  FROM hardware_profiles ORDER BY created_at ASC, id ASC",
             )
             .map_err(|e| e.to_string())?;
@@ -635,6 +887,35 @@ impl Database {
                     ambient_temp_c: r.get(12)?,
                     notes: r.get(13)?,
                     created_at: r.get(14)?,
+                    gpu_catalog_id: r.get(15)?,
+                    gpu_architecture: r.get(16)?,
+                    gpu_memory_type: r.get(17)?,
+                    gpu_memory_bus_bit: r.get(18)?,
+                    gpu_memory_bandwidth_gbps: r.get(19)?,
+                    gpu_pcie_interface: r.get(20)?,
+                    gpu_tdp_w: r.get(21)?,
+                    gpu_fp8_native: r.get::<_, i64>(22)? != 0,
+                    cpu_catalog_id: r.get(23)?,
+                    cpu_vendor: r.get(24)?,
+                    cpu_architecture: r.get(25)?,
+                    cpu_socket: r.get(26)?,
+                    cpu_cores: r.get(27)?,
+                    cpu_threads: r.get(28)?,
+                    chipset_id: r.get(29)?,
+                    chipset_name: r.get(30)?,
+                    motherboard_model: r.get(31)?,
+                    bios_version: r.get(32)?,
+                    ram_catalog_id: r.get(33)?,
+                    ram_type: r.get(34)?,
+                    ram_speed_mts: r.get(35)?,
+                    ram_timings: r.get(36)?,
+                    ram_channels: r.get(37)?,
+                    ram_ecc: r.get::<_, i64>(38)? != 0,
+                    storage_spec: r.get(39)?,
+                    psu_spec: r.get(40)?,
+                    os_version: r.get(41)?,
+                    power_plan: r.get(42)?,
+                    chassis_cooling: r.get(43)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -654,8 +935,23 @@ impl Database {
         let id = format!("profile-{}", &Uuid::new_v4().to_string()[..8]);
         let created_at = Utc::now().to_rfc3339();
         conn.execute(
-            "INSERT INTO hardware_profiles (id, label, gpu_vendor, gpu_name, vram_mb, driver_version, vbios, cpu_name, ram_gb, rebar_enabled, hags_enabled, monitor_config_json, ambient_temp_c, notes, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+            "INSERT INTO hardware_profiles (
+                id, label, gpu_vendor, gpu_name, vram_mb, driver_version, vbios, cpu_name, ram_gb,
+                rebar_enabled, hags_enabled, monitor_config_json, ambient_temp_c, notes, created_at,
+                gpu_catalog_id, gpu_architecture, gpu_memory_type, gpu_memory_bus_bit, gpu_memory_bandwidth_gbps, gpu_pcie_interface, gpu_tdp_w, gpu_fp8_native,
+                cpu_catalog_id, cpu_vendor, cpu_architecture, cpu_socket, cpu_cores, cpu_threads,
+                chipset_id, chipset_name, motherboard_model, bios_version,
+                ram_catalog_id, ram_type, ram_speed_mts, ram_timings, ram_channels, ram_ecc,
+                storage_spec, psu_spec, os_version, power_plan, chassis_cooling
+             ) VALUES (
+                ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
+                ?10, ?11, ?12, ?13, ?14, ?15,
+                ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23,
+                ?24, ?25, ?26, ?27, ?28, ?29,
+                ?30, ?31, ?32, ?33,
+                ?34, ?35, ?36, ?37, ?38, ?39,
+                ?40, ?41, ?42, ?43, ?44
+             )",
             params![
                 id,
                 input.label,
@@ -671,27 +967,287 @@ impl Database {
                 input.monitor_config_json,
                 input.ambient_temp_c,
                 input.notes,
-                created_at
+                created_at,
+                input.gpu_catalog_id,
+                input.gpu_architecture,
+                input.gpu_memory_type,
+                input.gpu_memory_bus_bit,
+                input.gpu_memory_bandwidth_gbps,
+                input.gpu_pcie_interface,
+                input.gpu_tdp_w,
+                if input.gpu_fp8_native { 1 } else { 0 },
+                input.cpu_catalog_id,
+                input.cpu_vendor,
+                input.cpu_architecture,
+                input.cpu_socket,
+                input.cpu_cores,
+                input.cpu_threads,
+                input.chipset_id,
+                input.chipset_name,
+                input.motherboard_model,
+                input.bios_version,
+                input.ram_catalog_id,
+                input.ram_type,
+                input.ram_speed_mts,
+                input.ram_timings,
+                input.ram_channels,
+                if input.ram_ecc { 1 } else { 0 },
+                input.storage_spec,
+                input.psu_spec,
+                input.os_version,
+                input.power_plan,
+                input.chassis_cooling
             ],
         )
         .map_err(|e| e.to_string())?;
+        drop(conn);
+        self.get_profile(&id)
+    }
 
-        Ok(HardwareProfile {
-            id,
-            label: input.label,
-            gpu_vendor: input.gpu_vendor,
-            gpu_name: input.gpu_name,
-            vram_mb: input.vram_mb,
-            driver_version: input.driver_version,
-            vbios: input.vbios,
-            cpu_name: input.cpu_name,
-            ram_gb: input.ram_gb,
-            rebar_enabled: input.rebar_enabled,
-            hags_enabled: input.hags_enabled,
-            monitor_config_json: input.monitor_config_json,
-            ambient_temp_c: input.ambient_temp_c,
-            notes: input.notes,
-            created_at,
+    pub fn update_profile(&self, id: &str, input: CreateProfileInput) -> Result<HardwareProfile, String> {
+        let conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        let changed = conn
+            .execute(
+                "UPDATE hardware_profiles SET
+                    label = ?2, gpu_vendor = ?3, gpu_name = ?4, vram_mb = ?5, driver_version = ?6, vbios = ?7,
+                    cpu_name = ?8, ram_gb = ?9, rebar_enabled = ?10, hags_enabled = ?11, monitor_config_json = ?12,
+                    ambient_temp_c = ?13, notes = ?14,
+                    gpu_catalog_id = ?15, gpu_architecture = ?16, gpu_memory_type = ?17, gpu_memory_bus_bit = ?18,
+                    gpu_memory_bandwidth_gbps = ?19, gpu_pcie_interface = ?20, gpu_tdp_w = ?21, gpu_fp8_native = ?22,
+                    cpu_catalog_id = ?23, cpu_vendor = ?24, cpu_architecture = ?25, cpu_socket = ?26,
+                    cpu_cores = ?27, cpu_threads = ?28,
+                    chipset_id = ?29, chipset_name = ?30, motherboard_model = ?31, bios_version = ?32,
+                    ram_catalog_id = ?33, ram_type = ?34, ram_speed_mts = ?35, ram_timings = ?36,
+                    ram_channels = ?37, ram_ecc = ?38,
+                    storage_spec = ?39, psu_spec = ?40, os_version = ?41, power_plan = ?42, chassis_cooling = ?43
+                 WHERE id = ?1",
+                params![
+                    id,
+                    input.label,
+                    input.gpu_vendor,
+                    input.gpu_name,
+                    input.vram_mb,
+                    input.driver_version,
+                    input.vbios,
+                    input.cpu_name,
+                    input.ram_gb,
+                    if input.rebar_enabled { 1 } else { 0 },
+                    if input.hags_enabled { 1 } else { 0 },
+                    input.monitor_config_json,
+                    input.ambient_temp_c,
+                    input.notes,
+                    input.gpu_catalog_id,
+                    input.gpu_architecture,
+                    input.gpu_memory_type,
+                    input.gpu_memory_bus_bit,
+                    input.gpu_memory_bandwidth_gbps,
+                    input.gpu_pcie_interface,
+                    input.gpu_tdp_w,
+                    if input.gpu_fp8_native { 1 } else { 0 },
+                    input.cpu_catalog_id,
+                    input.cpu_vendor,
+                    input.cpu_architecture,
+                    input.cpu_socket,
+                    input.cpu_cores,
+                    input.cpu_threads,
+                    input.chipset_id,
+                    input.chipset_name,
+                    input.motherboard_model,
+                    input.bios_version,
+                    input.ram_catalog_id,
+                    input.ram_type,
+                    input.ram_speed_mts,
+                    input.ram_timings,
+                    input.ram_channels,
+                    if input.ram_ecc { 1 } else { 0 },
+                    input.storage_spec,
+                    input.psu_spec,
+                    input.os_version,
+                    input.power_plan,
+                    input.chassis_cooling
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        if changed == 0 {
+            return Err(format!("Hardware profile '{id}' not found."));
+        }
+        drop(conn);
+        self.get_profile(id)
+    }
+
+    pub fn delete_profile(&self, id: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        let run_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM benchmark_runs WHERE profile_id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if run_count > 0 {
+            return Err(format!(
+                "Cannot delete profile '{id}' because {run_count} benchmark run(s) reference it."
+            ));
+        }
+        let deleted = conn
+            .execute("DELETE FROM hardware_profiles WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        if deleted == 0 {
+            return Err(format!("Hardware profile '{id}' not found."));
+        }
+        Ok(())
+    }
+
+    pub fn get_hardware_catalog(&self) -> Result<HardwareCatalog, String> {
+        let embedded = load_embedded_catalog()?;
+        let conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+
+        let mut gpu_stmt = conn
+            .prepare(
+                "SELECT id, vendor, family, model_name, architecture, vram_mb, memory_type, memory_bus_bit, memory_bandwidth_gbps, pcie_interface, tdp_w, fp8_native, preferred_backend, release_year
+                 FROM catalog_gpus ORDER BY vendor ASC, release_year DESC, vram_mb DESC, model_name ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let gpus = gpu_stmt
+            .query_map([], |r| {
+                Ok(CatalogGpu {
+                    id: r.get(0)?,
+                    vendor: r.get(1)?,
+                    family: r.get(2)?,
+                    model_name: r.get(3)?,
+                    architecture: r.get(4)?,
+                    vram_mb: r.get(5)?,
+                    memory_type: r.get(6)?,
+                    memory_bus_bit: r.get(7)?,
+                    memory_bandwidth_gbps: r.get(8)?,
+                    pcie_interface: r.get(9)?,
+                    tdp_w: r.get(10)?,
+                    fp8_native: r.get::<_, i64>(11)? != 0,
+                    preferred_backend: r.get(12)?,
+                    release_year: r.get(13)?,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+
+        let mut cpu_stmt = conn
+            .prepare(
+                "SELECT id, vendor, family, model_name, architecture, socket, cores, threads, base_clock_ghz, boost_clock_ghz, l3_cache_mb, tdp_w, supported_memory, pcie_version
+                 FROM catalog_cpus ORDER BY vendor ASC, socket ASC, cores DESC, model_name ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let cpus = cpu_stmt
+            .query_map([], |r| {
+                Ok(CatalogCpu {
+                    id: r.get(0)?,
+                    vendor: r.get(1)?,
+                    family: r.get(2)?,
+                    model_name: r.get(3)?,
+                    architecture: r.get(4)?,
+                    socket: r.get(5)?,
+                    cores: r.get(6)?,
+                    threads: r.get(7)?,
+                    base_clock_ghz: r.get(8)?,
+                    boost_clock_ghz: r.get(9)?,
+                    l3_cache_mb: r.get(10)?,
+                    tdp_w: r.get(11)?,
+                    supported_memory: r.get(12)?,
+                    pcie_version: r.get(13)?,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+
+        let mut chip_stmt = conn
+            .prepare(
+                "SELECT id, vendor, name, socket, pcie_gpu_gen, pcie_nvme_gen, memory_types_json, max_memory_channels, supports_rebar, notes
+                 FROM catalog_chipsets ORDER BY vendor ASC, socket ASC, name ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let chipsets = chip_stmt
+            .query_map([], |r| {
+                let mem_json: String = r.get(6)?;
+                let memory_types: Vec<String> = serde_json::from_str(&mem_json).unwrap_or_default();
+                Ok(CatalogChipset {
+                    id: r.get(0)?,
+                    vendor: r.get(1)?,
+                    name: r.get(2)?,
+                    socket: r.get(3)?,
+                    pcie_gpu_gen: r.get(4)?,
+                    pcie_nvme_gen: r.get(5)?,
+                    memory_types,
+                    max_memory_channels: r.get(7)?,
+                    supports_rebar: r.get::<_, i64>(8)? != 0,
+                    notes: r.get(9)?,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+
+        let mut mem_stmt = conn
+            .prepare(
+                "SELECT id, label, mem_type, speed_mts, cas_latency, timings, bandwidth_gbps_dual, form_factor, ecc, profile_standard, capacities_json
+                 FROM catalog_memory ORDER BY mem_type ASC, speed_mts DESC, cas_latency ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let memory_kits = mem_stmt
+            .query_map([], |r| {
+                let cap_json: String = r.get(10)?;
+                let capacities_gb: Vec<i64> = serde_json::from_str(&cap_json).unwrap_or_default();
+                Ok(CatalogMemoryKit {
+                    id: r.get(0)?,
+                    label: r.get(1)?,
+                    mem_type: r.get(2)?,
+                    speed_mts: r.get(3)?,
+                    cas_latency: r.get(4)?,
+                    timings: r.get(5)?,
+                    bandwidth_gbps_dual: r.get(6)?,
+                    form_factor: r.get(7)?,
+                    ecc: r.get::<_, i64>(8)? != 0,
+                    profile_standard: r.get(9)?,
+                    capacities_gb,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+
+        let read_opts = |category: &str| -> Result<Vec<CatalogPlatformOption>, String> {
+            let mut stmt = conn
+                .prepare("SELECT id, label, spec FROM catalog_platform_options WHERE category = ?1 ORDER BY rowid ASC")
+                .map_err(|e| e.to_string())?;
+            let items = stmt
+                .query_map(params![category], |r| {
+                    Ok(CatalogPlatformOption {
+                        id: r.get(0)?,
+                        label: r.get(1)?,
+                        spec: r.get(2)?,
+                    })
+                })
+                .map_err(|e| e.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
+            Ok(items)
+        };
+
+        Ok(HardwareCatalog {
+            version: embedded.version,
+            gpus,
+            cpus,
+            chipsets,
+            memory_kits,
+            platform_options: CatalogPlatformOptions {
+                storage: read_opts("storage")?,
+                psus: read_opts("psus")?,
+                displays: read_opts("displays")?,
+                os_configs: read_opts("os_configs")?,
+                cooling_options: read_opts("cooling_options")?,
+                ram_capacities_gb: embedded.platform_options.ram_capacities_gb,
+                ram_channel_configs: embedded.platform_options.ram_channel_configs,
+            },
         })
     }
 
@@ -1294,6 +1850,26 @@ impl Database {
                 compute_stats(&b_eff_vals).median
             };
 
+            let backend_for = |vendor: &str, fp8: bool, is_comfy: bool| -> &'static str {
+                match vendor.to_ascii_uppercase().as_str() {
+                    "NVIDIA" => {
+                        if is_comfy && fp8 { "CUDA (Native FP8)" }
+                        else if is_comfy { "CUDA (FP16/BF16)" }
+                        else { "CUDA" }
+                    }
+                    "AMD" => {
+                        if is_comfy && fp8 { "ROCm (Native FP8)" }
+                        else if is_comfy { "ROCm (BF16 fallback)" }
+                        else { "ROCm / Vulkan" }
+                    }
+                    "INTEL" => {
+                        if is_comfy { "oneAPI / XPU / Vulkan" } else { "oneAPI / Vulkan" }
+                    }
+                    "APPLE" => "Metal / MLX",
+                    _ => "Vulkan / DirectML",
+                }
+            };
+
             let (metric_label, unit, higher_is_better, eff_label, a_backend, b_backend) =
                 match preset.module_type {
                     ModuleType::Llm => (
@@ -1301,18 +1877,25 @@ impl Database {
                         "tok/s",
                         true,
                         "tok/s/W",
-                        "ROCm / Vulkan",
-                        "CUDA",
+                        backend_for(&baseline_profile.gpu_vendor, baseline_profile.gpu_fp8_native, false),
+                        backend_for(&challenger_profile.gpu_vendor, challenger_profile.gpu_fp8_native, false),
                     ),
                     ModuleType::Comfyui => (
                         "Wall Time",
                         "s",
                         false,
                         "img/Wh",
-                        "ROCm (BF16 fallback)",
-                        "CUDA (Native FP8)",
+                        backend_for(&baseline_profile.gpu_vendor, baseline_profile.gpu_fp8_native, true),
+                        backend_for(&challenger_profile.gpu_vendor, challenger_profile.gpu_fp8_native, true),
                     ),
-                    ModuleType::Gaming => ("Average FPS", "FPS", true, "FPS/W", "DX12 / Vulkan", "DX12 / Vulkan"),
+                    ModuleType::Gaming => (
+                        "Average FPS",
+                        "FPS",
+                        true,
+                        "FPS/W",
+                        if baseline_profile.gpu_vendor.eq_ignore_ascii_case("Apple") { "Metal" } else { "DX12 / Vulkan" },
+                        if challenger_profile.gpu_vendor.eq_ignore_ascii_case("Apple") { "Metal" } else { "DX12 / Vulkan" },
+                    ),
                 };
 
             let delta = compute_ab_delta(a_stats.median, b_stats.median, higher_is_better);
@@ -1363,11 +1946,66 @@ impl Database {
             }
         };
 
-        let fairness_warnings = vec![
-            "Backend asymmetry: Comparing AMD (ROCm / DirectML / Vulkan) vs NVIDIA (CUDA / TensorRT) reflects ecosystem reality — always cite exact backend tags.".to_string(),
-            "Upscaling separation: Keep native rendering strictly isolated from FSR/DLSS/Frame Generation rows.".to_string(),
-            "Dual-monitor idle normalization: Verify identical 4K@144Hz HDR + 1440p@144Hz SDR topology across Card A and Card B.".to_string(),
+        let mut fairness_warnings = vec![
+            "Backend asymmetry: Comparing different GPU ecosystems (CUDA / ROCm / oneAPI / Metal / Vulkan) reflects real runtime stacks — always cite exact backend tags.".to_string(),
+            "Upscaling separation: Keep native rendering strictly isolated from FSR/DLSS/XeSS/Frame Generation rows.".to_string(),
+            "Display topology normalization: Verify identical monitor resolution, refresh rate, and HDR state across Card A and Card B.".to_string(),
         ];
+        if baseline_profile.cpu_name != challenger_profile.cpu_name {
+            fairness_warnings.push(format!(
+                "Platform CPU mismatch: Baseline uses '{}' while Challenger uses '{}'. CPU-bound gaming and prompt preprocessing may skew.",
+                baseline_profile.cpu_name, challenger_profile.cpu_name
+            ));
+        }
+        if baseline_profile.chipset_name != challenger_profile.chipset_name {
+            fairness_warnings.push(format!(
+                "Platform chipset mismatch: '{}' vs '{}'. PCIe generation and memory topology may differ.",
+                baseline_profile.chipset_name.as_deref().unwrap_or("Unspecified"),
+                challenger_profile.chipset_name.as_deref().unwrap_or("Unspecified")
+            ));
+        }
+        if baseline_profile.ram_gb != challenger_profile.ram_gb
+            || baseline_profile.ram_type != challenger_profile.ram_type
+            || baseline_profile.ram_speed_mts != challenger_profile.ram_speed_mts
+        {
+            fairness_warnings.push(format!(
+                "System RAM mismatch: {} GB {} @ {} MT/s vs {} GB {} @ {} MT/s. Offloaded LLM layers and shader compiles are sensitive to host memory bandwidth.",
+                baseline_profile.ram_gb,
+                baseline_profile.ram_type.as_deref().unwrap_or("RAM"),
+                baseline_profile.ram_speed_mts.map(|v| v.to_string()).unwrap_or_else(|| "?".into()),
+                challenger_profile.ram_gb,
+                challenger_profile.ram_type.as_deref().unwrap_or("RAM"),
+                challenger_profile.ram_speed_mts.map(|v| v.to_string()).unwrap_or_else(|| "?".into())
+            ));
+        }
+        if baseline_profile.rebar_enabled != challenger_profile.rebar_enabled {
+            fairness_warnings.push(format!(
+                "Resizable BAR mismatch: Baseline={} vs Challenger={}.",
+                if baseline_profile.rebar_enabled { "Enabled" } else { "Disabled" },
+                if challenger_profile.rebar_enabled { "Enabled" } else { "Disabled" }
+            ));
+        }
+        if baseline_profile.hags_enabled != challenger_profile.hags_enabled {
+            fairness_warnings.push(format!(
+                "HAGS mismatch: Baseline={} vs Challenger={}.",
+                if baseline_profile.hags_enabled { "Enabled" } else { "Disabled" },
+                if challenger_profile.hags_enabled { "Enabled" } else { "Disabled" }
+            ));
+        }
+        if baseline_profile.os_version != challenger_profile.os_version {
+            fairness_warnings.push(format!(
+                "OS mismatch: '{}' vs '{}'. Scheduler and kernel driver stacks differ.",
+                baseline_profile.os_version.as_deref().unwrap_or("Unspecified"),
+                challenger_profile.os_version.as_deref().unwrap_or("Unspecified")
+            ));
+        }
+        if baseline_profile.gpu_fp8_native != challenger_profile.gpu_fp8_native {
+            fairness_warnings.push(format!(
+                "Native FP8 asymmetry: Baseline native FP8={} vs Challenger native FP8={}. FP8 diffusion/LLM presets will use fallback precision on the non-FP8 GPU.",
+                if baseline_profile.gpu_fp8_native { "Yes" } else { "No" },
+                if challenger_profile.gpu_fp8_native { "Yes" } else { "No" }
+            ));
+        }
 
         Ok(ComparisonReport {
             generated_at_utc: Utc::now().to_rfc3339(),
@@ -1666,6 +2304,13 @@ impl Database {
             runs_count: count("benchmark_runs")?,
             telemetry_count: count("telemetry_samples")?,
             artifacts_dir: Path::new(&self.artifacts_dir).to_string_lossy().to_string(),
+            catalog_counts: CatalogCounts {
+                gpus: count("catalog_gpus")?,
+                cpus: count("catalog_cpus")?,
+                chipsets: count("catalog_chipsets")?,
+                memory_kits: count("catalog_memory")?,
+                platform_options: count("catalog_platform_options")?,
+            },
         })
     }
 }
@@ -1674,14 +2319,162 @@ impl Database {
 mod tests {
     use super::*;
 
+    fn sample_profile_input(label: &str) -> CreateProfileInput {
+        CreateProfileInput {
+            label: label.to_string(),
+            gpu_vendor: "Intel".to_string(),
+            gpu_name: "Intel Arc B580".to_string(),
+            vram_mb: 12288,
+            driver_version: "32.0.101.6559".to_string(),
+            vbios: None,
+            cpu_name: "Intel Core Ultra 7 265K".to_string(),
+            ram_gb: 64,
+            rebar_enabled: true,
+            hags_enabled: true,
+            monitor_config_json: r#"{"primary":"2560x1440@165Hz SDR","hdrEnabled":false,"vrrMode":"Adaptive Sync"}"#.to_string(),
+            ambient_temp_c: Some(21.5),
+            notes: Some("Battlemage validation rig".to_string()),
+            gpu_catalog_id: Some("intel-arc-b580".to_string()),
+            gpu_architecture: Some("Battlemage".to_string()),
+            gpu_memory_type: Some("GDDR6".to_string()),
+            gpu_memory_bus_bit: Some(192),
+            gpu_memory_bandwidth_gbps: Some(456.0),
+            gpu_pcie_interface: Some("PCIe 4.0 x8".to_string()),
+            gpu_tdp_w: Some(190),
+            gpu_fp8_native: false,
+            cpu_catalog_id: Some("intel-u7-265k".to_string()),
+            cpu_vendor: Some("Intel".to_string()),
+            cpu_architecture: Some("Arrow Lake".to_string()),
+            cpu_socket: Some("LGA1851".to_string()),
+            cpu_cores: Some(20),
+            cpu_threads: Some(20),
+            chipset_id: Some("intel-z890".to_string()),
+            chipset_name: Some("Intel Z890".to_string()),
+            motherboard_model: Some("Z890 Pro ATX".to_string()),
+            bios_version: Some("1004".to_string()),
+            ram_catalog_id: Some("cudimm-8000-cl38".to_string()),
+            ram_type: Some("DDR5 CUDIMM".to_string()),
+            ram_speed_mts: Some(8000),
+            ram_timings: Some("38-48-48-128".to_string()),
+            ram_channels: Some("Dual Channel (2 DIMMs)".to_string()),
+            ram_ecc: false,
+            storage_spec: Some("PCIe 5.0 x4 NVMe SSD".to_string()),
+            psu_spec: Some("ATX 3.1 850W".to_string()),
+            os_version: Some("Ubuntu 24.04 LTS".to_string()),
+            power_plan: Some("performance".to_string()),
+            chassis_cooling: Some("Open Test Bench".to_string()),
+        }
+    }
+
     #[test]
     fn initializes_wal_schema_and_defaults() {
         let db = Database::open_in_memory().unwrap();
         let profiles = db.list_profiles().unwrap();
         assert_eq!(profiles.len(), 2);
+        assert_eq!(profiles[0].cpu_socket.as_deref(), Some("AM5"));
+        assert_eq!(profiles[1].gpu_fp8_native, true);
         let presets = db.list_presets().unwrap();
         assert_eq!(presets.len(), 15);
         assert_eq!(db.list_preswap_steps().unwrap().len(), 7);
+    }
+
+    #[test]
+    fn seeds_hardware_catalog_and_reports_diagnostics() {
+        let db = Database::open_in_memory().unwrap();
+        let cat = db.get_hardware_catalog().unwrap();
+        assert!(cat.gpus.len() >= 65);
+        assert!(cat.cpus.len() >= 40);
+        assert!(cat.chipsets.len() >= 20);
+        assert!(cat.memory_kits.len() >= 25);
+        assert!(!cat.platform_options.storage.is_empty());
+        assert!(!cat.platform_options.ram_capacities_gb.is_empty());
+
+        let diag = db.diagnostics().unwrap();
+        assert_eq!(diag.catalog_counts.gpus as usize, cat.gpus.len());
+        assert_eq!(diag.catalog_counts.cpus as usize, cat.cpus.len());
+        assert_eq!(diag.catalog_counts.chipsets as usize, cat.chipsets.len());
+        assert_eq!(diag.catalog_counts.memory_kits as usize, cat.memory_kits.len());
+    }
+
+    #[test]
+    fn supports_profile_crud_and_guards_delete_when_runs_exist() {
+        let db = Database::open_in_memory().unwrap();
+        let created = db.create_profile(sample_profile_input("Rig C — Arc B580")).unwrap();
+        assert_eq!(created.chipset_name.as_deref(), Some("Intel Z890"));
+        assert_eq!(created.ram_speed_mts, Some(8000));
+
+        let mut edit = sample_profile_input("Rig C — Arc B580 (Updated)");
+        edit.ram_gb = 96;
+        edit.ram_ecc = true;
+        let updated = db.update_profile(&created.id, edit).unwrap();
+        assert_eq!(updated.label, "Rig C — Arc B580 (Updated)");
+        assert_eq!(updated.ram_gb, 96);
+        assert!(updated.ram_ecc);
+
+        let now = Utc::now().to_rfc3339();
+        db.insert_run(&BenchmarkRun {
+            id: "run-delete-guard".into(),
+            profile_id: created.id.clone(),
+            preset_id: "LLM-Short-QA".into(),
+            status: RunStatus::Completed,
+            is_warmup: false,
+            iteration_index: 1,
+            started_at_utc: now.clone(),
+            ended_at_utc: Some(now),
+            idle_power_w: Some(25.0),
+            idle_temp_c: Some(40.0),
+            error_message: None,
+        })
+        .unwrap();
+        assert!(db.delete_profile(&created.id).is_err());
+
+        let unreferenced = db.create_profile(sample_profile_input("Temp Rig")).unwrap();
+        assert!(db.delete_profile(&unreferenced.id).is_ok());
+        assert!(db.get_profile(&unreferenced.id).is_err());
+    }
+
+    #[test]
+    fn migrates_legacy_15_column_hardware_profiles_table() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE hardware_profiles (
+                id TEXT PRIMARY KEY,
+                label TEXT NOT NULL,
+                gpu_vendor TEXT NOT NULL,
+                gpu_name TEXT NOT NULL,
+                vram_mb INTEGER NOT NULL,
+                driver_version TEXT NOT NULL,
+                vbios TEXT,
+                cpu_name TEXT NOT NULL,
+                ram_gb INTEGER NOT NULL,
+                rebar_enabled INTEGER NOT NULL,
+                hags_enabled INTEGER NOT NULL,
+                monitor_config_json TEXT NOT NULL,
+                ambient_temp_c REAL,
+                notes TEXT,
+                created_at TEXT NOT NULL
+            );
+            INSERT INTO hardware_profiles VALUES (
+                'legacy-1', 'Legacy Rig', 'NVIDIA', 'RTX 3090', 24576, '560.94', NULL,
+                'Ryzen 9 5950X', 64, 1, 1, '{}', 22.0, NULL, '2025-01-01T00:00:00Z'
+            );",
+        )
+        .unwrap();
+
+        Database::migrate_hardware_profiles(&conn).unwrap();
+        // Second pass must remain idempotent
+        Database::migrate_hardware_profiles(&conn).unwrap();
+
+        let (fp8, ecc, chipset): (i64, i64, Option<String>) = conn
+            .query_row(
+                "SELECT gpu_fp8_native, ram_ecc, chipset_name FROM hardware_profiles WHERE id = 'legacy-1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(fp8, 0);
+        assert_eq!(ecc, 0);
+        assert!(chipset.is_none());
     }
 
     #[test]
@@ -1709,7 +2502,7 @@ mod tests {
     }
 
     #[test]
-    fn seeds_and_builds_ab_comparison_report() {
+    fn seeds_and_builds_ab_comparison_report_with_dynamic_parity_warnings() {
         let db = Database::open_in_memory().unwrap();
         let created = db.seed_demo_ab_dataset().unwrap();
         assert!(created >= 30);
@@ -1721,5 +2514,18 @@ mod tests {
         assert!(report.avg_llm_speedup.unwrap() > 1.5);
         assert!(report.avg_comfy_speedup.unwrap() > 1.5);
         assert!(report.avg_gaming_speedup.unwrap() > 1.2);
+        assert!(report.fairness_warnings.iter().any(|w| w.contains("Native FP8 asymmetry")));
+
+        let mut mismatched = sample_profile_input("Intel Rig");
+        mismatched.rebar_enabled = false;
+        let intel = db.create_profile(mismatched).unwrap();
+        let cross = db
+            .build_comparison_report("card-a-rx6950xt", &intel.id)
+            .unwrap();
+        assert!(cross.fairness_warnings.iter().any(|w| w.contains("Platform CPU mismatch")));
+        assert!(cross.fairness_warnings.iter().any(|w| w.contains("Platform chipset mismatch")));
+        assert!(cross.fairness_warnings.iter().any(|w| w.contains("System RAM mismatch")));
+        assert!(cross.fairness_warnings.iter().any(|w| w.contains("Resizable BAR mismatch")));
+        assert!(cross.fairness_warnings.iter().any(|w| w.contains("OS mismatch")));
     }
 }

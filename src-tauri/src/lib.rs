@@ -1,3 +1,4 @@
+pub mod catalog;
 pub mod comfyui;
 pub mod commands;
 pub mod db;
@@ -52,6 +53,9 @@ pub fn run() {
             commands::request_admin_relaunch,
             commands::list_profiles,
             commands::create_profile,
+            commands::update_profile,
+            commands::delete_profile,
+            commands::get_hardware_catalog,
             commands::list_presets,
             commands::update_preset_config,
             commands::list_runs,

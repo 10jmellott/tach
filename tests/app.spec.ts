@@ -1,10 +1,12 @@
-import { describe, expect, it, beforeEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { describe, expect, it, beforeEach, afterEach } from 'vitest'
+import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import App from '@/App.vue'
 import ImageDiffSlider from '@/components/ImageDiffSlider.vue'
-import { setActiveView } from '@/composables/useBenchStore'
+import { setActiveView, useBenchStore } from '@/composables/useBenchStore'
+
+enableAutoUnmount(afterEach)
 
 function collectFiles(dir: string, exts: string[]): string[] {
   const results: string[] = []
@@ -24,9 +26,10 @@ describe('GPU Bench Studio UI & Design System Contracts', () => {
   beforeEach(() => {
     window.localStorage.clear()
     setActiveView('dashboard')
+    useBenchStore().catalogTab = 'builder'
   })
 
-  it('mounts AppShell, renders Dashboard, and switches across all 6 views with title updates', async () => {
+  it('mounts AppShell, renders Dashboard, and switches across all 7 views with title updates', async () => {
     const wrapper = mount(App)
     await flushPromises()
 
@@ -35,6 +38,7 @@ describe('GPU Bench Studio UI & Design System Contracts', () => {
     expect(document.title).toBe('Dashboard | GPU Bench Studio')
 
     const navTargets: Array<{ label: string; heading: string; title: string }> = [
+      { label: 'Hardware Catalog', heading: 'Hardware Catalog & Profile Builder', title: 'Hardware Catalog | GPU Bench Studio' },
       { label: 'Suite Builder', heading: 'Suite Builder & Locked Presets', title: 'Suite Builder | GPU Bench Studio' },
       { label: 'Live Monitor', heading: 'Live Execution Monitor', title: 'Live Monitor | GPU Bench Studio' },
       { label: 'A/B Studio', heading: 'A/B Comparison Studio', title: 'A/B Studio | GPU Bench Studio' },
@@ -51,6 +55,67 @@ describe('GPU Bench Studio UI & Design System Contracts', () => {
       expect(wrapper.text()).toContain(target.heading)
       expect(document.title).toBe(target.title)
     }
+  })
+
+  it('loads seeded hardware catalog counts, filters GPUs by vendor, and detects socket mismatch', async () => {
+    const wrapper = mount(App)
+    await flushPromises()
+
+    const catBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().includes('Hardware Catalog'))
+    await catBtn!.trigger('click')
+    await flushPromises()
+
+    // Check KPI summary cards meet comprehensive catalog floors
+    const kpiValues = wrapper.findAll('.gbs-kpi-value').map((el) => Number(el.text().trim()))
+    expect(kpiValues[0]).toBeGreaterThanOrEqual(65)
+    expect(kpiValues[1]).toBeGreaterThanOrEqual(40)
+    expect(kpiValues[2]).toBeGreaterThanOrEqual(20)
+    expect(kpiValues[3]).toBeGreaterThanOrEqual(25)
+
+    // Switch to GPUs tab and filter to Intel (scoped to GPUs tabpanel since AyuTabs uses v-show)
+    const gpuTab = wrapper.findAll('[role="tab"]').find((el) => el.text().includes('GPUs ('))
+    expect(gpuTab).toBeTruthy()
+    await gpuTab!.trigger('click')
+    await flushPromises()
+    const gpuPanel = wrapper.find('[id$="-panel-gpus"]')
+    expect(gpuPanel.exists()).toBe(true)
+    expect(gpuPanel.text()).toContain('Arc B580')
+
+    const gpuVendorSelect = gpuPanel.find('select')
+    expect(gpuVendorSelect.exists()).toBe(true)
+    await gpuVendorSelect.setValue('Intel')
+    await flushPromises()
+    expect(gpuPanel.text()).toContain('Intel Arc B580')
+    expect(gpuPanel.text()).not.toContain('NVIDIA GeForce RTX 5090')
+
+    // Click Build Profile on Intel Arc B580 row -> auto-fills Profile Builder
+    const arcRow = gpuPanel.findAll('tr').find((tr) => tr.text().includes('Intel Arc B580'))
+    expect(arcRow).toBeTruthy()
+    const buildBtn = arcRow!.find('button')
+    expect(buildBtn.exists()).toBe(true)
+    await buildBtn.trigger('click')
+    await flushPromises()
+
+    const builderPanel = wrapper.find('[id$="-panel-builder"]')
+    expect(builderPanel.exists()).toBe(true)
+    expect(builderPanel.text()).toContain('1. Identity & Test Conditions')
+
+    // Select an LGA1851 chipset while default socket is AM5 -> live mismatch warning appears
+    const chipsetSelect = builderPanel.findAll('select').find((s) => s.html().includes('intel-z890'))
+    expect(chipsetSelect).toBeTruthy()
+    await chipsetSelect!.setValue('intel-z890')
+    await flushPromises()
+    expect(builderPanel.text()).toContain('CPU / Chipset Socket Mismatch')
+
+    // Save the profile with auto-filled GPU specs and verify it appears on Dashboard
+    await builderPanel.find('form').trigger('submit')
+    await flushPromises()
+
+    const dashBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().includes('Dashboard'))
+    await dashBtn!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Intel')
+    expect(wrapper.text()).toContain('Battlemage')
   })
 
   it('switches tri-mode Ayu appearance across light, mirage, and dark', async () => {
@@ -86,7 +151,7 @@ describe('GPU Bench Studio UI & Design System Contracts', () => {
     expect(wrapper.text()).toContain('LOCKED')
   })
 
-  it('renders A/B Studio speedup deltas and updates ImageDiffSlider via native range input', async () => {
+  it('renders A/B Studio speedup deltas, Platform Parity Matrix, and ImageDiffSlider', async () => {
     const wrapper = mount(App)
     await flushPromises()
 
@@ -94,6 +159,7 @@ describe('GPU Bench Studio UI & Design System Contracts', () => {
     await compareBtn!.trigger('click')
     await flushPromises()
 
+    expect(wrapper.text()).toContain('Hardware & Platform Parity Matrix')
     expect(wrapper.text()).toContain('LLM Decode Speedup')
     expect(wrapper.text()).toContain('ComfyUI Speedup')
     expect(wrapper.text()).toContain('Gaming Avg Speedup')
@@ -113,7 +179,7 @@ describe('GPU Bench Studio UI & Design System Contracts', () => {
   it('enforces Ayu Radix invariants: zero raw hex literals and zero external CDN URLs in src/', () => {
     const srcDir = resolve(process.cwd(), 'src')
     const files = collectFiles(srcDir, ['.vue', '.css'])
-    expect(files.length).toBeGreaterThan(5)
+    expect(files.length).toBeGreaterThan(7)
 
     const hexRegex = /#[0-9a-fA-F]{3,8}\b/g
     const externalFontRegex = /fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net|unpkg\.com/i

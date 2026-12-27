@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import hardwareCatalogJson from '../../shared/hardware-catalog.json'
 import type {
   AppSettings,
   ComparisonReport,
@@ -9,6 +10,7 @@ import type {
   EndpointHealth,
   ExportFormat,
   GamingCapture,
+  HardwareCatalog,
   HardwareProfile,
   ImportPresentMonInput,
   OrchestratorState,
@@ -20,6 +22,8 @@ import type {
   TelemetrySample,
   ThermalAlertEvent,
 } from '@/types/bench'
+
+const SIM_CATALOG: HardwareCatalog = hardwareCatalogJson as HardwareCatalog
 
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
@@ -45,7 +49,7 @@ const simProfiles: HardwareProfile[] = [
     vramMb: 16384,
     driverVersion: 'Adrenalin 24.9.1',
     vbios: '020.004.000.015',
-    cpuName: 'Workstation Host CPU (PCIe 4.0 x16)',
+    cpuName: 'AMD Ryzen 7 9800X3D',
     ramGb: 32,
     rebarEnabled: true,
     hagsEnabled: true,
@@ -53,6 +57,35 @@ const simProfiles: HardwareProfile[] = [
     ambientTempC: 22.5,
     notes: 'Baseline RDNA 2 16 GB GDDR6 profile prior to swap.',
     createdAt: '2026-12-26T18:00:00Z',
+    gpuCatalogId: 'amd-rx-6950-xt',
+    gpuArchitecture: 'RDNA 2',
+    gpuMemoryType: 'GDDR6',
+    gpuMemoryBusBit: 256,
+    gpuMemoryBandwidthGbps: 576.0,
+    gpuPcieInterface: 'PCIe 4.0 x16',
+    gpuTdpW: 335,
+    gpuFp8Native: false,
+    cpuCatalogId: 'amd-r7-9800x3d',
+    cpuVendor: 'AMD',
+    cpuArchitecture: 'Zen 5',
+    cpuSocket: 'AM5',
+    cpuCores: 8,
+    cpuThreads: 16,
+    chipsetId: 'amd-x670e',
+    chipsetName: 'AMD X670E',
+    motherboardModel: 'Workstation AM5 ATX (PCIe 5.0)',
+    biosVersion: '2604',
+    ramCatalogId: 'ddr5-6000-cl30',
+    ramType: 'DDR5',
+    ramSpeedMts: 6000,
+    ramTimings: '30-36-36-76',
+    ramChannels: 'Dual Channel (2 DIMMs)',
+    ramEcc: false,
+    storageSpec: 'PCIe 4.0 x4 NVMe SSD',
+    psuSpec: 'ATX 3.0 1000W (80+ Gold, 12VHPWR 600W)',
+    osVersion: 'Windows 11 Pro 24H2',
+    powerPlan: 'High Performance',
+    chassisCooling: 'Closed Mid-Tower (360mm AIO)',
   },
   {
     id: 'card-b-rtx4080s',
@@ -62,7 +95,7 @@ const simProfiles: HardwareProfile[] = [
     vramMb: 16384,
     driverVersion: 'Game Ready / Studio 572.x',
     vbios: '95.03.44.00.89',
-    cpuName: 'Workstation Host CPU (PCIe 4.0 x16)',
+    cpuName: 'AMD Ryzen 7 9800X3D',
     ramGb: 32,
     rebarEnabled: true,
     hagsEnabled: true,
@@ -70,6 +103,35 @@ const simProfiles: HardwareProfile[] = [
     ambientTempC: 22.5,
     notes: 'Challenger Ada Lovelace 16 GB GDDR6X profile (native FP8 Tensor Cores).',
     createdAt: '2026-12-26T18:05:00Z',
+    gpuCatalogId: 'nv-rtx-4080-super',
+    gpuArchitecture: 'Ada Lovelace',
+    gpuMemoryType: 'GDDR6X',
+    gpuMemoryBusBit: 256,
+    gpuMemoryBandwidthGbps: 736.0,
+    gpuPcieInterface: 'PCIe 4.0 x16',
+    gpuTdpW: 320,
+    gpuFp8Native: true,
+    cpuCatalogId: 'amd-r7-9800x3d',
+    cpuVendor: 'AMD',
+    cpuArchitecture: 'Zen 5',
+    cpuSocket: 'AM5',
+    cpuCores: 8,
+    cpuThreads: 16,
+    chipsetId: 'amd-x670e',
+    chipsetName: 'AMD X670E',
+    motherboardModel: 'Workstation AM5 ATX (PCIe 5.0)',
+    biosVersion: '2604',
+    ramCatalogId: 'ddr5-6000-cl30',
+    ramType: 'DDR5',
+    ramSpeedMts: 6000,
+    ramTimings: '30-36-36-76',
+    ramChannels: 'Dual Channel (2 DIMMs)',
+    ramEcc: false,
+    storageSpec: 'PCIe 4.0 x4 NVMe SSD',
+    psuSpec: 'ATX 3.0 1000W (80+ Gold, 12VHPWR 600W)',
+    osVersion: 'Windows 11 Pro 24H2',
+    powerPlan: 'High Performance',
+    chassisCooling: 'Closed Mid-Tower (360mm AIO)',
   },
 ]
 
@@ -551,6 +613,21 @@ function emitSimState(next: Partial<OrchestratorState>) {
   for (const cb of simStateListeners) cb({ ...simOrchState })
 }
 
+function backendLabelFor(vendor: string, fp8: boolean, isComfy: boolean): string {
+  switch (vendor.toUpperCase()) {
+    case 'NVIDIA':
+      return isComfy ? (fp8 ? 'CUDA (Native FP8)' : 'CUDA (FP16/BF16)') : 'CUDA'
+    case 'AMD':
+      return isComfy ? (fp8 ? 'ROCm (Native FP8)' : 'ROCm (BF16 fallback)') : 'ROCm / Vulkan'
+    case 'INTEL':
+      return isComfy ? 'oneAPI / XPU / Vulkan' : 'oneAPI / Vulkan'
+    case 'APPLE':
+      return 'Metal / MLX'
+    default:
+      return 'Vulkan / DirectML'
+  }
+}
+
 function buildSimComparison(baselineId: string, challengerId: string): ComparisonReport {
   const baselineProfile = simProfiles.find((p) => p.id === baselineId) ?? simProfiles[0]!
   const challengerProfile = simProfiles.find((p) => p.id === challengerId) ?? simProfiles[1]!
@@ -559,6 +636,14 @@ function buildSimComparison(baselineId: string, challengerId: string): Compariso
     const pctDelta = ((p.bVal - p.aVal) / p.aVal) * 100
     const speedup = p.higherIsBetter ? p.bVal / p.aVal : p.aVal / p.bVal
     const effDeltaPct = ((p.bEff - p.aEff) / p.aEff) * 100
+    const aBackend =
+      p.moduleType === 'gaming'
+        ? baselineProfile.gpuVendor.toUpperCase() === 'APPLE' ? 'Metal' : 'DX12 / Vulkan'
+        : backendLabelFor(baselineProfile.gpuVendor, baselineProfile.gpuFp8Native, p.moduleType === 'comfyui')
+    const bBackend =
+      p.moduleType === 'gaming'
+        ? challengerProfile.gpuVendor.toUpperCase() === 'APPLE' ? 'Metal' : 'DX12 / Vulkan'
+        : backendLabelFor(challengerProfile.gpuVendor, challengerProfile.gpuFp8Native, p.moduleType === 'comfyui')
     return {
       presetId: p.presetId,
       presetName: p.presetName,
@@ -578,10 +663,55 @@ function buildSimComparison(baselineId: string, challengerId: string): Compariso
       baselineCvPct: p.aCv,
       challengerCvPct: p.bCv,
       unstableFlag: p.aCv > 5 || p.bCv > 5,
-      baselineBackend: p.aBackend,
-      challengerBackend: p.bBackend,
+      baselineBackend: aBackend,
+      challengerBackend: bBackend,
     }
   })
+
+  const fairnessWarnings = [
+    'Backend asymmetry: Comparing different GPU ecosystems (CUDA / ROCm / oneAPI / Metal / Vulkan) reflects real runtime stacks — always cite exact backend tags.',
+    'Upscaling separation: Keep native rendering strictly isolated from FSR/DLSS/XeSS/Frame Generation rows.',
+    'Display topology normalization: Verify identical monitor resolution, refresh rate, and HDR state across Card A and Card B.',
+  ]
+  if (baselineProfile.cpuName !== challengerProfile.cpuName) {
+    fairnessWarnings.push(
+      `Platform CPU mismatch: Baseline uses '${baselineProfile.cpuName}' while Challenger uses '${challengerProfile.cpuName}'. CPU-bound gaming and prompt preprocessing may skew.`
+    )
+  }
+  if (baselineProfile.chipsetName !== challengerProfile.chipsetName) {
+    fairnessWarnings.push(
+      `Platform chipset mismatch: '${baselineProfile.chipsetName ?? 'Unspecified'}' vs '${challengerProfile.chipsetName ?? 'Unspecified'}'. PCIe generation and memory topology may differ.`
+    )
+  }
+  if (
+    baselineProfile.ramGb !== challengerProfile.ramGb ||
+    baselineProfile.ramType !== challengerProfile.ramType ||
+    baselineProfile.ramSpeedMts !== challengerProfile.ramSpeedMts
+  ) {
+    fairnessWarnings.push(
+      `System RAM mismatch: ${baselineProfile.ramGb} GB ${baselineProfile.ramType ?? 'RAM'} @ ${baselineProfile.ramSpeedMts ?? '?'} MT/s vs ${challengerProfile.ramGb} GB ${challengerProfile.ramType ?? 'RAM'} @ ${challengerProfile.ramSpeedMts ?? '?'} MT/s.`
+    )
+  }
+  if (baselineProfile.rebarEnabled !== challengerProfile.rebarEnabled) {
+    fairnessWarnings.push(
+      `Resizable BAR mismatch: Baseline=${baselineProfile.rebarEnabled ? 'Enabled' : 'Disabled'} vs Challenger=${challengerProfile.rebarEnabled ? 'Enabled' : 'Disabled'}.`
+    )
+  }
+  if (baselineProfile.hagsEnabled !== challengerProfile.hagsEnabled) {
+    fairnessWarnings.push(
+      `HAGS mismatch: Baseline=${baselineProfile.hagsEnabled ? 'Enabled' : 'Disabled'} vs Challenger=${challengerProfile.hagsEnabled ? 'Enabled' : 'Disabled'}.`
+    )
+  }
+  if (baselineProfile.osVersion !== challengerProfile.osVersion) {
+    fairnessWarnings.push(
+      `OS mismatch: '${baselineProfile.osVersion ?? 'Unspecified'}' vs '${challengerProfile.osVersion ?? 'Unspecified'}'.`
+    )
+  }
+  if (baselineProfile.gpuFp8Native !== challengerProfile.gpuFp8Native) {
+    fairnessWarnings.push(
+      `Native FP8 asymmetry: Baseline native FP8=${baselineProfile.gpuFp8Native ? 'Yes' : 'No'} vs Challenger native FP8=${challengerProfile.gpuFp8Native ? 'Yes' : 'No'}.`
+    )
+  }
 
   const avg = (vals: number[]) => (vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null)
   return {
@@ -593,11 +723,7 @@ function buildSimComparison(baselineId: string, challengerId: string): Compariso
     avgComfySpeedup: avg(rows.filter((r) => r.moduleType === 'comfyui').map((r) => r.speedup)),
     avgGamingSpeedup: avg(rows.filter((r) => r.moduleType === 'gaming').map((r) => r.speedup)),
     avgEfficiencyDeltaPct: avg(rows.map((r) => r.efficiencyDeltaPct)),
-    fairnessWarnings: [
-      'Backend asymmetry: Comparing AMD (ROCm / DirectML / Vulkan) vs NVIDIA (CUDA / TensorRT) reflects ecosystem reality — always cite exact backend tags.',
-      'Upscaling separation: Keep native rendering strictly isolated from FSR/DLSS/Frame Generation rows.',
-      'Dual-monitor idle normalization: Verify identical 4K@144Hz HDR + 1440p@144Hz SDR topology across Card A and Card B.',
-    ],
+    fairnessWarnings,
   }
 }
 
@@ -672,6 +798,11 @@ export const bridge = {
     return [...simProfiles]
   },
 
+  async getHardwareCatalog(): Promise<HardwareCatalog> {
+    if (isTauriRuntime()) return invoke('get_hardware_catalog')
+    return SIM_CATALOG
+  },
+
   async createProfile(input: CreateProfileInput): Promise<HardwareProfile> {
     if (isTauriRuntime()) return invoke('create_profile', { input })
     const created: HardwareProfile = {
@@ -681,6 +812,30 @@ export const bridge = {
     }
     simProfiles.push(created)
     return created
+  },
+
+  async updateProfile(id: string, input: CreateProfileInput): Promise<HardwareProfile> {
+    if (isTauriRuntime()) return invoke('update_profile', { id, input })
+    const idx = simProfiles.findIndex((p) => p.id === id)
+    if (idx === -1) throw new Error(`Hardware profile '${id}' not found.`)
+    const updated: HardwareProfile = {
+      ...input,
+      id,
+      createdAt: simProfiles[idx]!.createdAt,
+    }
+    simProfiles[idx] = updated
+    return updated
+  },
+
+  async deleteProfile(id: string): Promise<void> {
+    if (isTauriRuntime()) return invoke('delete_profile', { id })
+    const refCount = simRuns.filter((r) => r.profileId === id).length
+    if (refCount > 0) {
+      throw new Error(`Cannot delete profile '${id}' because ${refCount} benchmark run(s) reference it.`)
+    }
+    const idx = simProfiles.findIndex((p) => p.id === id)
+    if (idx === -1) throw new Error(`Hardware profile '${id}' not found.`)
+    simProfiles.splice(idx, 1)
   },
 
   async listPresets(): Promise<SuitePreset[]> {
@@ -1021,6 +1176,18 @@ export const bridge = {
       runsCount: simRuns.length,
       telemetryCount: simTelemetryHistory.length,
       artifactsDir: 'browser-memory://artifacts/',
+      catalogCounts: {
+        gpus: SIM_CATALOG.gpus.length,
+        cpus: SIM_CATALOG.cpus.length,
+        chipsets: SIM_CATALOG.chipsets.length,
+        memoryKits: SIM_CATALOG.memoryKits.length,
+        platformOptions:
+          SIM_CATALOG.platformOptions.storage.length +
+          SIM_CATALOG.platformOptions.psus.length +
+          SIM_CATALOG.platformOptions.displays.length +
+          SIM_CATALOG.platformOptions.osConfigs.length +
+          SIM_CATALOG.platformOptions.coolingOptions.length,
+      },
     }
   },
 

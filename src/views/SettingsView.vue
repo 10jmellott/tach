@@ -65,6 +65,13 @@ const diagItems = computed<DataListItem[]>(() => [
   { label: 'SQLite Journal Mode', value: store.dbDiagnostics?.journalMode ?? 'WAL', mono: true },
   { label: 'Database Path', value: store.dbDiagnostics?.dbPath ?? '—', mono: true, copyable: true },
   { label: 'Profiles / Presets', value: `${store.dbDiagnostics?.profilesCount ?? 0} / ${store.dbDiagnostics?.presetsCount ?? 0}`, mono: true },
+  {
+    label: 'Seeded Catalog',
+    value: store.dbDiagnostics?.catalogCounts
+      ? `${store.dbDiagnostics.catalogCounts.gpus} GPUs · ${store.dbDiagnostics.catalogCounts.cpus} CPUs · ${store.dbDiagnostics.catalogCounts.chipsets} Chipsets · ${store.dbDiagnostics.catalogCounts.memoryKits} RAM Kits`
+      : 'Loading…',
+    mono: true,
+  },
   { label: 'Runs / Telemetry Rows', value: `${store.dbDiagnostics?.runsCount ?? 0} / ${store.dbDiagnostics?.telemetryCount ?? 0}`, mono: true },
 ])
 

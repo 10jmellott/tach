@@ -6,8 +6,8 @@ use crate::gaming::{import_gaming_capture, ImportGamingRequest};
 use crate::llm::check_llm_endpoint;
 use crate::models::{
     AppSettings, ComparisonReport, CreateProfileInput, DbDiagnostics, ElevationStatus,
-    EndpointHealth, ExportFormat, GamingCapture, HardwareProfile, OrchestratorState, PreswapStep,
-    RunDetail, RunListItem, SuitePreset, TelemetrySample,
+    EndpointHealth, ExportFormat, GamingCapture, HardwareCatalog, HardwareProfile,
+    OrchestratorState, PreswapStep, RunDetail, RunListItem, SuitePreset, TelemetrySample,
 };
 use crate::network::validate_local_endpoint;
 use crate::orchestrator::{start_benchmark_run, Orchestrator};
@@ -42,6 +42,25 @@ pub fn create_profile(
     input: CreateProfileInput,
 ) -> Result<HardwareProfile, String> {
     state.db.create_profile(input)
+}
+
+#[tauri::command]
+pub fn update_profile(
+    state: State<'_, AppState>,
+    id: String,
+    input: CreateProfileInput,
+) -> Result<HardwareProfile, String> {
+    state.db.update_profile(&id, input)
+}
+
+#[tauri::command]
+pub fn delete_profile(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.db.delete_profile(&id)
+}
+
+#[tauri::command]
+pub fn get_hardware_catalog(state: State<'_, AppState>) -> Result<HardwareCatalog, String> {
+    state.db.get_hardware_catalog()
 }
 
 #[tauri::command]

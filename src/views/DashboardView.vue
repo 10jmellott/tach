@@ -6,11 +6,8 @@ import {
   AyuCard,
   AyuCheckbox,
   AyuDataList,
-  AyuDialog,
   AyuIcon,
-  AyuInput,
   AyuProgress,
-  AyuSwitch,
   useToast,
 } from '@10jmellott/ayu-radix'
 import type { DataListItem } from '@10jmellott/ayu-radix/components/DataList.vue'
@@ -19,23 +16,7 @@ import TelemetrySparkline from '@/components/TelemetrySparkline.vue'
 
 const store = useBenchStore()
 const toast = useToast()
-const newProfileOpen = ref(false)
 const probing = ref(false)
-
-const form = ref({
-  label: '',
-  gpuVendor: 'NVIDIA',
-  gpuName: '',
-  vramMb: '16384',
-  driverVersion: '',
-  vbios: '',
-  cpuName: 'Workstation Host CPU (PCIe 4.0 x16)',
-  ramGb: '32',
-  rebarEnabled: true,
-  hagsEnabled: true,
-  ambientTempC: '22.5',
-  notes: '',
-})
 
 const monitorTopology = computed(() => {
   const raw = store.activeProfile?.monitorConfigJson
@@ -47,18 +28,56 @@ const monitorTopology = computed(() => {
   }
 })
 
+const activeVramLabel = computed(() => {
+  const mb = store.activeProfile?.vramMb
+  return mb ? `${Math.round(mb / 1024)} GB` : 'VRAM'
+})
+
 const profileDataItems = computed<DataListItem[]>(() => {
   const p = store.activeProfile
   if (!p) return []
+  const gpuSpecParts = [
+    p.gpuArchitecture,
+    p.gpuMemoryType,
+    p.gpuMemoryBusBit ? `${p.gpuMemoryBusBit}-bit` : null,
+    p.gpuMemoryBandwidthGbps ? `${p.gpuMemoryBandwidthGbps} GB/s` : null,
+    p.gpuPcieInterface,
+    p.gpuTdpW ? `${p.gpuTdpW}W` : null,
+  ].filter(Boolean)
+  const cpuSpec = [
+    p.cpuName,
+    p.cpuCores && p.cpuThreads ? `${p.cpuCores}C/${p.cpuThreads}T` : null,
+    p.cpuSocket ? `(${p.cpuSocket})` : null,
+  ].filter(Boolean).join(' ')
+  const boardSpec = [
+    p.chipsetName,
+    p.motherboardModel,
+    p.biosVersion ? `BIOS ${p.biosVersion}` : null,
+  ].filter(Boolean).join(' · ') || 'Unspecified'
+  const ramSpec = [
+    `${p.ramGb} GB`,
+    p.ramType,
+    p.ramSpeedMts ? `${p.ramSpeedMts} MT/s` : null,
+    p.ramTimings ? `CL ${p.ramTimings}` : null,
+    p.ramChannels,
+    p.ramEcc ? 'ECC' : null,
+  ].filter(Boolean).join(' · ')
+  const osSpec = [p.osVersion, p.powerPlan].filter(Boolean).join(' · ') || 'Unspecified'
   return [
     { label: 'GPU Model', value: p.gpuName, copyable: true },
     { label: 'Vendor / VRAM', value: `${p.gpuVendor} · ${(p.vramMb / 1024).toFixed(0)} GB`, mono: true },
-    { label: 'Driver Revision', value: p.driverVersion, mono: true },
-    { label: 'VBIOS', value: p.vbios ?? 'N/A', mono: true },
-    { label: 'Host Platform', value: `${p.cpuName} · ${p.ramGb} GB RAM` },
+    { label: 'GPU Specs', value: gpuSpecParts.join(' · ') || 'Unspecified', mono: true },
+    { label: 'Native FP8', value: p.gpuFp8Native ? 'Yes (Hardware FP8)' : 'No (Fallback)', badgeTone: p.gpuFp8Native ? 'success' : 'neutral' },
+    { label: 'Driver / VBIOS', value: `${p.driverVersion} · ${p.vbios ?? 'N/A'}`, mono: true },
+    { label: 'CPU', value: cpuSpec },
+    { label: 'Chipset / Board', value: boardSpec },
+    { label: 'System Memory', value: ramSpec, mono: true },
+    { label: 'Storage', value: p.storageSpec ?? 'Unspecified' },
+    { label: 'PSU', value: p.psuSpec ?? 'Unspecified' },
+    { label: 'OS / Power Plan', value: osSpec },
+    { label: 'Cooling / Chassis', value: p.chassisCooling ?? 'Unspecified' },
     { label: 'ReBAR / HAGS', value: `${p.rebarEnabled ? 'Enabled' : 'Off'} / ${p.hagsEnabled ? 'On' : 'Off'}`, badgeTone: p.rebarEnabled && p.hagsEnabled ? 'success' : 'warning' },
-    { label: 'Primary Display', value: monitorTopology.value.primary, mono: true },
-    { label: 'Secondary Display', value: monitorTopology.value.secondary ?? 'None', mono: true },
+    { label: 'Displays', value: monitorTopology.value.secondary ? `${monitorTopology.value.primary} + ${monitorTopology.value.secondary}` : monitorTopology.value.primary, mono: true },
     { label: 'Ambient Temp', value: p.ambientTempC != null ? `${p.ambientTempC.toFixed(1)} °C` : 'Unrecorded', mono: true },
   ]
 })
@@ -100,30 +119,13 @@ async function launchPreset(presetId: string) {
   })
 }
 
-async function saveNewProfile() {
-  if (!form.value.label.trim() || !form.value.gpuName.trim()) {
-    toast.push({ title: 'Missing required fields', description: 'Enter a profile label and GPU model.', variant: 'warning' })
-    return
-  }
-  await store.createProfile({
-    label: form.value.label.trim(),
-    gpuVendor: form.value.gpuVendor.trim(),
-    gpuName: form.value.gpuName.trim(),
-    vramMb: Number(form.value.vramMb) || 16384,
-    driverVersion: form.value.driverVersion.trim() || 'Unknown',
-    vbios: form.value.vbios.trim() || null,
-    cpuName: form.value.cpuName.trim(),
-    ramGb: Number(form.value.ramGb) || 32,
-    rebarEnabled: form.value.rebarEnabled,
-    hagsEnabled: form.value.hagsEnabled,
-    monitorConfigJson: JSON.stringify(monitorTopology.value),
-    ambientTempC: Number(form.value.ambientTempC) || null,
-    notes: form.value.notes.trim() || null,
-  })
-  newProfileOpen.value = false
-  form.value.label = ''
-  form.value.gpuName = ''
-  toast.push({ title: 'Hardware profile created', description: 'Profile saved and activated.', variant: 'success' })
+function openNewProfile() {
+  store.openProfileBuilder({ mode: 'create', editingProfileId: null })
+}
+
+function openEditActiveProfile() {
+  if (!store.activeProfile) return
+  store.openProfileBuilder({ mode: 'edit', editingProfileId: store.activeProfile.id })
 }
 </script>
 
@@ -133,13 +135,17 @@ async function saveNewProfile() {
       <div class="gbs-page-title-group">
         <h1 class="gbs-page-title">Hardware Profile Dashboard</h1>
         <p class="gbs-page-subtitle">
-          Repeatable Card A (RX 6950 XT) &rarr; Card B (RTX 4080 Super) validation harness with unified 500ms telemetry.
+          Repeatable GPU, CPU, chipset, and memory validation harness with unified 500ms telemetry.
         </p>
       </div>
       <div class="gbs-actions">
-        <AyuButton variant="secondary" @click="newProfileOpen = true">
-          <AyuIcon name="edit" size="sm" />
+        <AyuButton variant="secondary" @click="openNewProfile">
+          <AyuIcon name="grid" size="sm" />
           New Profile
+        </AyuButton>
+        <AyuButton variant="secondary" :disabled="!store.activeProfile" @click="openEditActiveProfile">
+          <AyuIcon name="edit" size="sm" />
+          Edit Active Profile
         </AyuButton>
         <AyuButton variant="secondary" @click="launchPreset('LLM-Code-Gen')">
           <AyuIcon name="terminal" size="sm" />
@@ -192,7 +198,7 @@ async function saveNewProfile() {
         <div class="gbs-kpi-card">
           <div class="gbs-kpi-label">
             <span>VRAM Allocation</span>
-            <AyuBadge tone="warning" variant="soft" mono>16 GB</AyuBadge>
+            <AyuBadge tone="warning" variant="soft" mono>{{ activeVramLabel }}</AyuBadge>
           </div>
           <div class="gbs-kpi-value">
             {{ store.latestTelemetry ? (store.latestTelemetry.vramUsedMb / 1024).toFixed(1) : '--' }} GB
@@ -318,29 +324,6 @@ async function saveNewProfile() {
         </div>
       </div>
     </AyuCard>
-
-    <AyuDialog
-      v-model="newProfileOpen"
-      title="Create Hardware Profile"
-      description="Register a GPU profile snapshot for repeatable A/B baseline comparisons."
-    >
-      <form class="gbs-stack" @submit.prevent="saveNewProfile">
-        <div class="gbs-form-grid">
-          <AyuInput v-model="form.label" label="Profile Label" placeholder="e.g. Card C — Test Rig" required />
-          <AyuInput v-model="form.gpuVendor" label="GPU Vendor" placeholder="AMD / NVIDIA / Intel" />
-          <AyuInput v-model="form.gpuName" label="GPU Model Name" placeholder="Exact AIB model name" required />
-          <AyuInput v-model="form.vramMb" label="VRAM (MiB)" inputmode="numeric" mono />
-          <AyuInput v-model="form.driverVersion" label="Driver Version" placeholder="e.g. 572.16" mono />
-          <AyuInput v-model="form.ambientTempC" label="Ambient Room Temp (°C)" inputmode="numeric" mono />
-        </div>
-        <AyuSwitch v-model="form.rebarEnabled" label="Resizable BAR / SAM Enabled" />
-        <AyuSwitch v-model="form.hagsEnabled" label="Hardware-Accelerated GPU Scheduling (HAGS)" />
-        <div class="gbs-actions" style="justify-content: flex-end">
-          <AyuButton variant="secondary" @click="newProfileOpen = false">Cancel</AyuButton>
-          <AyuButton type="submit" variant="primary">Save Profile</AyuButton>
-        </div>
-      </form>
-    </AyuDialog>
   </section>
 </template>
 

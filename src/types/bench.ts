@@ -15,7 +15,7 @@ export type RunPhase =
 
 export type ExportFormat = 'html' | 'csv' | 'json' | 'markdown'
 
-export type ViewId = 'dashboard' | 'suite' | 'monitor' | 'compare' | 'history' | 'settings'
+export type ViewId = 'dashboard' | 'catalog' | 'suite' | 'monitor' | 'compare' | 'history' | 'settings'
 
 export interface HardwareProfile {
   id: string
@@ -33,6 +33,35 @@ export interface HardwareProfile {
   ambientTempC: number | null
   notes: string | null
   createdAt: string
+  gpuCatalogId: string | null
+  gpuArchitecture: string | null
+  gpuMemoryType: string | null
+  gpuMemoryBusBit: number | null
+  gpuMemoryBandwidthGbps: number | null
+  gpuPcieInterface: string | null
+  gpuTdpW: number | null
+  gpuFp8Native: boolean
+  cpuCatalogId: string | null
+  cpuVendor: string | null
+  cpuArchitecture: string | null
+  cpuSocket: string | null
+  cpuCores: number | null
+  cpuThreads: number | null
+  chipsetId: string | null
+  chipsetName: string | null
+  motherboardModel: string | null
+  biosVersion: string | null
+  ramCatalogId: string | null
+  ramType: string | null
+  ramSpeedMts: number | null
+  ramTimings: string | null
+  ramChannels: string | null
+  ramEcc: boolean
+  storageSpec: string | null
+  psuSpec: string | null
+  osVersion: string | null
+  powerPlan: string | null
+  chassisCooling: string | null
 }
 
 export interface CreateProfileInput {
@@ -49,6 +78,35 @@ export interface CreateProfileInput {
   monitorConfigJson: string
   ambientTempC: number | null
   notes: string | null
+  gpuCatalogId: string | null
+  gpuArchitecture: string | null
+  gpuMemoryType: string | null
+  gpuMemoryBusBit: number | null
+  gpuMemoryBandwidthGbps: number | null
+  gpuPcieInterface: string | null
+  gpuTdpW: number | null
+  gpuFp8Native: boolean
+  cpuCatalogId: string | null
+  cpuVendor: string | null
+  cpuArchitecture: string | null
+  cpuSocket: string | null
+  cpuCores: number | null
+  cpuThreads: number | null
+  chipsetId: string | null
+  chipsetName: string | null
+  motherboardModel: string | null
+  biosVersion: string | null
+  ramCatalogId: string | null
+  ramType: string | null
+  ramSpeedMts: number | null
+  ramTimings: string | null
+  ramChannels: string | null
+  ramEcc: boolean
+  storageSpec: string | null
+  psuSpec: string | null
+  osVersion: string | null
+  powerPlan: string | null
+  chassisCooling: string | null
 }
 
 export interface SuitePreset {
@@ -299,6 +357,100 @@ export interface PreswapStep {
   completed: boolean
 }
 
+export interface CatalogGpu {
+  id: string
+  vendor: string
+  family: string
+  modelName: string
+  architecture: string
+  vramMb: number
+  memoryType: string
+  memoryBusBit: number
+  memoryBandwidthGbps: number
+  pcieInterface: string
+  tdpW: number
+  fp8Native: boolean
+  preferredBackend: string
+  releaseYear: number
+}
+
+export interface CatalogCpu {
+  id: string
+  vendor: string
+  family: string
+  modelName: string
+  architecture: string
+  socket: string
+  cores: number
+  threads: number
+  baseClockGhz: number
+  boostClockGhz: number
+  l3CacheMb: number
+  tdpW: number
+  supportedMemory: string
+  pcieVersion: string
+}
+
+export interface CatalogChipset {
+  id: string
+  vendor: string
+  name: string
+  socket: string
+  pcieGpuGen: string
+  pcieNvmeGen: string
+  memoryTypes: string[]
+  maxMemoryChannels: number
+  supportsRebar: boolean
+  notes: string
+}
+
+export interface CatalogMemoryKit {
+  id: string
+  label: string
+  memType: string
+  speedMts: number
+  casLatency: number
+  timings: string
+  bandwidthGbpsDual: number
+  formFactor: string
+  ecc: boolean
+  profileStandard: string
+  capacitiesGb: number[]
+}
+
+export interface CatalogPlatformOption {
+  id: string
+  label: string
+  spec: string
+}
+
+export interface CatalogPlatformOptions {
+  storage: CatalogPlatformOption[]
+  psus: CatalogPlatformOption[]
+  displays: CatalogPlatformOption[]
+  osConfigs: CatalogPlatformOption[]
+  coolingOptions: CatalogPlatformOption[]
+  ramCapacitiesGb: number[]
+  ramChannelConfigs: string[]
+}
+
+export interface HardwareCatalog {
+  version: string
+  gpus: CatalogGpu[]
+  cpus: CatalogCpu[]
+  chipsets: CatalogChipset[]
+  memoryKits: CatalogMemoryKit[]
+  platformOptions: CatalogPlatformOptions
+}
+
+export interface CatalogCounts {
+  gpus: number
+  cpus: number
+  chipsets: number
+  memoryKits: number
+  platformOptions: number
+}
+
 export interface DbDiagnostics {
   dbPath: string
   journalMode: string
@@ -307,6 +459,7 @@ export interface DbDiagnostics {
   runsCount: number
   telemetryCount: number
   artifactsDir: string
+  catalogCounts: CatalogCounts
 }
 
 export interface ImportPresentMonInput {

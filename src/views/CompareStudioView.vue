@@ -62,6 +62,50 @@ const tableRows = computed(() =>
   }))
 )
 
+const parityRows = computed(() => {
+  const rep = store.comparisonReport
+  if (!rep) return []
+  const a = rep.baselineProfile
+  const b = rep.challengerProfile
+  const fmtMon = (raw: string) => {
+    try {
+      const m = JSON.parse(raw) as { primary?: string; secondary?: string; hdrEnabled?: boolean }
+      return [m.primary, m.secondary, m.hdrEnabled ? 'HDR' : 'SDR'].filter(Boolean).join(' + ')
+    } catch {
+      return raw || '—'
+    }
+  }
+  const fields: Array<{ spec: string; a: string; b: string }> = [
+    { spec: 'GPU Model', a: a.gpuName, b: b.gpuName },
+    { spec: 'Architecture / VRAM', a: `${a.gpuArchitecture ?? '—'} · ${Math.round(a.vramMb / 1024)} GB`, b: `${b.gpuArchitecture ?? '—'} · ${Math.round(b.vramMb / 1024)} GB` },
+    { spec: 'Memory / BW', a: `${a.gpuMemoryType ?? '—'} · ${a.gpuMemoryBusBit ?? '?'}b · ${a.gpuMemoryBandwidthGbps ?? '?'} GB/s`, b: `${b.gpuMemoryType ?? '—'} · ${b.gpuMemoryBusBit ?? '?'}b · ${b.gpuMemoryBandwidthGbps ?? '?'} GB/s` },
+    { spec: 'PCIe / TDP / FP8', a: `${a.gpuPcieInterface ?? '—'} · ${a.gpuTdpW ?? '?'}W · FP8:${a.gpuFp8Native ? 'Yes' : 'No'}`, b: `${b.gpuPcieInterface ?? '—'} · ${b.gpuTdpW ?? '?'}W · FP8:${b.gpuFp8Native ? 'Yes' : 'No'}` },
+    { spec: 'CPU / Socket', a: `${a.cpuName} (${a.cpuSocket ?? '—'})`, b: `${b.cpuName} (${b.cpuSocket ?? '—'})` },
+    { spec: 'Chipset / Board', a: `${a.chipsetName ?? '—'} · ${a.motherboardModel ?? '—'}`, b: `${b.chipsetName ?? '—'} · ${b.motherboardModel ?? '—'}` },
+    { spec: 'System Memory', a: `${a.ramGb} GB ${a.ramType ?? ''} @ ${a.ramSpeedMts ?? '?'} MT/s${a.ramEcc ? ' ECC' : ''}`, b: `${b.ramGb} GB ${b.ramType ?? ''} @ ${b.ramSpeedMts ?? '?'} MT/s${b.ramEcc ? ' ECC' : ''}` },
+    { spec: 'Storage / PSU', a: `${a.storageSpec ?? '—'} · ${a.psuSpec ?? '—'}`, b: `${b.storageSpec ?? '—'} · ${b.psuSpec ?? '—'}` },
+    { spec: 'OS / Power Plan', a: `${a.osVersion ?? '—'} · ${a.powerPlan ?? '—'}`, b: `${b.osVersion ?? '—'} · ${b.powerPlan ?? '—'}` },
+    { spec: 'ReBAR / HAGS', a: `${a.rebarEnabled ? 'On' : 'Off'} / ${a.hagsEnabled ? 'On' : 'Off'}`, b: `${b.rebarEnabled ? 'On' : 'Off'} / ${b.hagsEnabled ? 'On' : 'Off'}` },
+    { spec: 'Displays', a: fmtMon(a.monitorConfigJson), b: fmtMon(b.monitorConfigJson) },
+    { spec: 'Cooling / Ambient', a: `${a.chassisCooling ?? '—'} · ${a.ambientTempC != null ? `${a.ambientTempC.toFixed(1)}°C` : '—'}`, b: `${b.chassisCooling ?? '—'} · ${b.ambientTempC != null ? `${b.ambientTempC.toFixed(1)}°C` : '—'}` },
+  ]
+  return fields.map((f) => ({
+    id: f.spec,
+    spec: f.spec,
+    cardA: f.a,
+    cardB: f.b,
+    parity: f.a === f.b ? 'Match' : 'Diff',
+    isMatch: f.a === f.b,
+  }))
+})
+
+const parityCols: TableColumn[] = [
+  { key: 'spec', label: 'Hardware / Platform Field' },
+  { key: 'cardA', label: 'Baseline (Card A)' },
+  { key: 'cardB', label: 'Challenger (Card B)' },
+  { key: 'parity', label: 'Parity' },
+]
+
 const contextCurve = [
   { tokens: 100, aTtft: 145, bTtft: 68 },
   { tokens: 400, aTtft: 198, bTtft: 84 },
@@ -136,6 +180,7 @@ async function handleExport(format: ExportFormat) {
             v-model="store.baselineProfileId"
             label="Baseline (Card A)"
             :options="profileOptions"
+            mode="native"
             @update:model-value="store.refreshComparison()"
           />
         </div>
@@ -145,6 +190,7 @@ async function handleExport(format: ExportFormat) {
             v-model="store.challengerProfileId"
             label="Challenger (Card B)"
             :options="profileOptions"
+            mode="native"
             @update:model-value="store.refreshComparison()"
           />
         </div>
@@ -159,10 +205,31 @@ async function handleExport(format: ExportFormat) {
       </div>
     </AyuCard>
 
-    <AyuCallout tone="warning" title="Methodological Fairness Controls (PRD §11.1)">
-      Always verify backend tags (<strong>ROCm/Vulkan</strong> vs <strong>CUDA</strong>), isolate Native vs
-      <strong>FSR/DLSS/Frame Gen</strong> presets, and confirm identical dual-monitor refresh/HDR settings across both cards.
+    <AyuCallout
+      v-if="store.comparisonReport?.fairnessWarnings.length"
+      tone="warning"
+      title="Methodological Fairness & Platform Parity Checks"
+    >
+      <ul class="gbs-warning-list">
+        <li v-for="(w, idx) in store.comparisonReport.fairnessWarnings" :key="idx">{{ w }}</li>
+      </ul>
     </AyuCallout>
+
+    <AyuCard v-if="parityRows.length" variant="elevated" padding="lg">
+      <div class="gbs-card-head">
+        <h2 class="gbs-section-title">Hardware &amp; Platform Parity Matrix</h2>
+        <AyuBadge tone="info" variant="soft" mono>
+          {{ parityRows.filter((r) => !r.isMatch).length }} DIFFS
+        </AyuBadge>
+      </div>
+      <div class="gbs-table-region" tabindex="0" role="region" aria-label="Hardware and platform parity matrix">
+        <AyuTable :columns="parityCols" :rows="parityRows" compact striped>
+          <template #cell-parity="{ row, value }">
+            <AyuBadge :tone="row.isMatch ? 'success' : 'warning'" variant="soft" mono>{{ value }}</AyuBadge>
+          </template>
+        </AyuTable>
+      </div>
+    </AyuCard>
 
     <template v-if="store.comparisonReport && store.comparisonReport.rows.length">
       <!-- Executive Delta KPIs -->
@@ -328,4 +395,12 @@ async function handleExport(format: ExportFormat) {
 
 .gbs-ctx-bar--a { background-color: var(--accent-secondary); }
 .gbs-ctx-bar--b { background-color: var(--accent-primary); }
+
+.gbs-warning-list {
+  margin: 0;
+  padding-inline-start: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
 </style>

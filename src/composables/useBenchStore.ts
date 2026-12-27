@@ -8,6 +8,7 @@ import type {
   ElevationStatus,
   EndpointHealth,
   ExportFormat,
+  HardwareCatalog,
   HardwareProfile,
   ImportPresentMonInput,
   OrchestratorState,
@@ -20,8 +21,19 @@ import type {
   ViewId,
 } from '@/types/bench'
 
+export interface ProfileBuilderDraft {
+  mode: 'create' | 'edit'
+  editingProfileId: string | null
+  initialTab: 'builder' | 'gpus' | 'cpus' | 'chipsets' | 'memory' | 'platform'
+  gpuCatalogId?: string
+  cpuCatalogId?: string
+  chipsetId?: string
+  ramCatalogId?: string
+}
+
 const VIEW_TITLES: Record<ViewId, string> = {
   dashboard: 'Dashboard',
+  catalog: 'Hardware Catalog',
   suite: 'Suite Builder',
   monitor: 'Live Monitor',
   compare: 'A/B Studio',
@@ -35,9 +47,13 @@ const loading = ref(false)
 const runtimeMode = ref<'tauri' | 'browser'>(isTauriRuntime() ? 'tauri' : 'browser')
 
 const profiles = ref<HardwareProfile[]>([])
+const catalog = ref<HardwareCatalog | null>(null)
 const activeProfileId = ref<string>('card-a-rx6950xt')
 const baselineProfileId = ref<string>('card-a-rx6950xt')
 const challengerProfileId = ref<string>('card-b-rtx4080s')
+
+const catalogTab = ref<ProfileBuilderDraft['initialTab']>('builder')
+const profileBuilderDraft = ref<ProfileBuilderDraft | null>(null)
 
 const presets = ref<SuitePreset[]>([])
 const runs = ref<RunListItem[]>([])
@@ -103,6 +119,9 @@ const store = reactive({
   loading,
   runtimeMode,
   profiles,
+  catalog,
+  catalogTab,
+  profileBuilderDraft,
   activeProfileId,
   activeProfile: computed(() =>
     profiles.value.find((p) => p.id === activeProfileId.value) ?? profiles.value[0] ?? null
@@ -140,6 +159,7 @@ const store = reactive({
     try {
       const [
         loadedProfiles,
+        loadedCatalog,
         loadedPresets,
         loadedRuns,
         loadedSettings,
@@ -150,6 +170,7 @@ const store = reactive({
         loadedDiag,
       ] = await Promise.all([
         bridge.listProfiles(),
+        bridge.getHardwareCatalog(),
         bridge.listPresets(),
         bridge.listRuns(),
         bridge.getSettings(),
@@ -161,6 +182,7 @@ const store = reactive({
       ])
 
       profiles.value = loadedProfiles
+      catalog.value = loadedCatalog
       if (loadedProfiles[0]) {
         activeProfileId.value = loadedProfiles[0].id
         baselineProfileId.value = loadedProfiles[0].id
@@ -210,6 +232,14 @@ const store = reactive({
       loading.value = false
     }
   },
+  openProfileBuilder: (draft: Omit<ProfileBuilderDraft, 'initialTab'> = { mode: 'create', editingProfileId: null }) => {
+    profileBuilderDraft.value = { ...draft, initialTab: 'builder' }
+    catalogTab.value = 'builder'
+    setActiveView('catalog')
+  },
+  clearProfileBuilderDraft: () => {
+    profileBuilderDraft.value = null
+  },
   refreshRunsAndCompare: async () => {
     runs.value = await bridge.listRuns()
     presets.value = await bridge.listPresets()
@@ -233,7 +263,30 @@ const store = reactive({
     const created = await bridge.createProfile(input)
     profiles.value = await bridge.listProfiles()
     activeProfileId.value = created.id
+    dbDiagnostics.value = await bridge.getDbDiagnostics()
     return created
+  },
+  updateProfile: async (id: string, input: CreateProfileInput) => {
+    const updated = await bridge.updateProfile(id, input)
+    profiles.value = await bridge.listProfiles()
+    dbDiagnostics.value = await bridge.getDbDiagnostics()
+    await store.refreshComparison()
+    return updated
+  },
+  deleteProfile: async (id: string) => {
+    await bridge.deleteProfile(id)
+    profiles.value = await bridge.listProfiles()
+    if (activeProfileId.value === id && profiles.value[0]) {
+      activeProfileId.value = profiles.value[0].id
+    }
+    if (baselineProfileId.value === id && profiles.value[0]) {
+      baselineProfileId.value = profiles.value[0].id
+    }
+    if (challengerProfileId.value === id && profiles.value[1]) {
+      challengerProfileId.value = profiles.value[1].id
+    }
+    dbDiagnostics.value = await bridge.getDbDiagnostics()
+    await store.refreshComparison()
   },
   updatePresetConfig: async (presetId: string, configJson: string) => {
     const updated = await bridge.updatePresetConfig(presetId, configJson)

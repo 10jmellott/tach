@@ -108,9 +108,17 @@ const rows = computed(() =>
 const detailSummaryItems = computed<DataListItem[]>(() => {
   if (!detail.value) return []
   const d = detail.value
+  const p = d.profile
   const items: DataListItem[] = [
     { label: 'Run ID', value: d.run.id, mono: true, copyable: true },
-    { label: 'Profile', value: d.profile.label },
+    { label: 'Profile', value: p.label },
+    { label: 'GPU', value: `${p.gpuName} (${Math.round(p.vramMb / 1024)} GB ${p.gpuMemoryType ?? ''}, FP8:${p.gpuFp8Native ? 'Yes' : 'No'})` },
+    { label: 'GPU Arch / PCIe', value: `${p.gpuArchitecture ?? '—'} · ${p.gpuPcieInterface ?? '—'} · ${p.gpuTdpW ?? '?'}W`, mono: true },
+    { label: 'CPU', value: `${p.cpuName}${p.cpuCores ? ` (${p.cpuCores}C/${p.cpuThreads ?? '?'}T` : ''}${p.cpuSocket ? `, ${p.cpuSocket})` : p.cpuCores ? ')' : ''}` },
+    { label: 'Chipset / Board', value: `${p.chipsetName ?? '—'} · ${p.motherboardModel ?? '—'}${p.biosVersion ? ` (BIOS ${p.biosVersion})` : ''}` },
+    { label: 'System RAM', value: `${p.ramGb} GB ${p.ramType ?? ''} @ ${p.ramSpeedMts ?? '?'} MT/s${p.ramTimings ? ` · ${p.ramTimings}` : ''}${p.ramEcc ? ' · ECC' : ''}`, mono: true },
+    { label: 'Storage / PSU', value: `${p.storageSpec ?? '—'} · ${p.psuSpec ?? '—'}` },
+    { label: 'OS / Cooling', value: `${p.osVersion ?? '—'} · ${p.chassisCooling ?? '—'}` },
     { label: 'Preset', value: `${d.preset.id} (${d.preset.presetName})` },
     { label: 'Status', value: d.run.status.toUpperCase(), badgeTone: d.run.status === 'completed' ? 'success' : 'warning' },
     { label: 'Idle Baseline', value: `${d.run.idleTempC?.toFixed(1) ?? '--'}°C · ${d.run.idlePowerW?.toFixed(1) ?? '--'}W`, mono: true },

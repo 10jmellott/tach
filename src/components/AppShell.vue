@@ -41,12 +41,22 @@ const profileOptions = computed(() =>
   store.profiles.map((p) => ({ value: p.id, label: p.label }))
 )
 
+function vendorTone(vendor: string) {
+  const v = vendor.toUpperCase()
+  if (v === 'NVIDIA') return 'success'
+  if (v === 'AMD') return 'warning'
+  if (v === 'INTEL') return 'info'
+  if (v === 'APPLE') return 'primary'
+  return 'neutral'
+}
+
 const navSections = computed<SidebarNavSection[]>(() => [
   {
     id: 'benchmarks',
     label: 'Benchmarks',
     items: [
       { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
+      { id: 'catalog', label: 'Hardware Catalog', icon: 'grid', badge: store.catalog?.gpus.length || undefined },
       { id: 'suite', label: 'Suite Builder', icon: 'widgets', badge: store.presets.length },
       {
         id: 'monitor',
@@ -149,7 +159,7 @@ const phaseTone = computed(() => {
             </div>
             <AyuBadge
               v-if="store.activeProfile"
-              :tone="store.activeProfile.gpuVendor === 'NVIDIA' ? 'success' : 'warning'"
+              :tone="vendorTone(store.activeProfile.gpuVendor)"
               variant="soft"
               dot
             >
@@ -183,9 +193,9 @@ const phaseTone = computed(() => {
         >
           <template #footer>
             <div class="gbs-sidebar-foot">
-              <div class="gbs-sidebar-foot__label">Active Suite</div>
+              <div class="gbs-sidebar-foot__label">Hardware Catalog</div>
               <div class="gbs-sidebar-foot__meta tabular-nums">
-                <span>16 GB VRAM Target</span>
+                <span>{{ store.catalog?.gpus.length ?? 0 }} GPUs · {{ store.catalog?.cpus.length ?? 0 }} CPUs</span>
                 <span>{{ store.presets.length }} Presets</span>
               </div>
             </div>

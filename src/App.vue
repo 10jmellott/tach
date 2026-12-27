@@ -2,6 +2,7 @@
 import AppShell from '@/components/AppShell.vue'
 import { useBenchStore } from '@/composables/useBenchStore'
 import DashboardView from '@/views/DashboardView.vue'
+import HardwareCatalogView from '@/views/HardwareCatalogView.vue'
 import SuiteBuilderView from '@/views/SuiteBuilderView.vue'
 import RunMonitorView from '@/views/RunMonitorView.vue'
 import CompareStudioView from '@/views/CompareStudioView.vue'
@@ -14,6 +15,7 @@ const store = useBenchStore()
 <template>
   <AppShell>
     <DashboardView v-if="store.activeView === 'dashboard'" />
+    <HardwareCatalogView v-else-if="store.activeView === 'catalog'" />
     <SuiteBuilderView v-else-if="store.activeView === 'suite'" />
     <RunMonitorView v-else-if="store.activeView === 'monitor'" />
     <CompareStudioView v-else-if="store.activeView === 'compare'" />

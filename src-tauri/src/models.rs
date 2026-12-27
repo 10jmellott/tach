@@ -101,6 +101,40 @@ pub struct HardwareProfile {
     pub ambient_temp_c: Option<f64>,
     pub notes: Option<String>,
     pub created_at: String,
+    // Comprehensive GPU specs
+    pub gpu_catalog_id: Option<String>,
+    pub gpu_architecture: Option<String>,
+    pub gpu_memory_type: Option<String>,
+    pub gpu_memory_bus_bit: Option<i64>,
+    pub gpu_memory_bandwidth_gbps: Option<f64>,
+    pub gpu_pcie_interface: Option<String>,
+    pub gpu_tdp_w: Option<i64>,
+    pub gpu_fp8_native: bool,
+    // Comprehensive CPU specs
+    pub cpu_catalog_id: Option<String>,
+    pub cpu_vendor: Option<String>,
+    pub cpu_architecture: Option<String>,
+    pub cpu_socket: Option<String>,
+    pub cpu_cores: Option<i64>,
+    pub cpu_threads: Option<i64>,
+    // Motherboard / Chipset
+    pub chipset_id: Option<String>,
+    pub chipset_name: Option<String>,
+    pub motherboard_model: Option<String>,
+    pub bios_version: Option<String>,
+    // System Memory (RAM)
+    pub ram_catalog_id: Option<String>,
+    pub ram_type: Option<String>,
+    pub ram_speed_mts: Option<i64>,
+    pub ram_timings: Option<String>,
+    pub ram_channels: Option<String>,
+    pub ram_ecc: bool,
+    // Platform & Environment
+    pub storage_spec: Option<String>,
+    pub psu_spec: Option<String>,
+    pub os_version: Option<String>,
+    pub power_plan: Option<String>,
+    pub chassis_cooling: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -111,14 +145,75 @@ pub struct CreateProfileInput {
     pub gpu_name: String,
     pub vram_mb: i64,
     pub driver_version: String,
+    #[serde(default)]
     pub vbios: Option<String>,
     pub cpu_name: String,
     pub ram_gb: i64,
     pub rebar_enabled: bool,
     pub hags_enabled: bool,
     pub monitor_config_json: String,
+    #[serde(default)]
     pub ambient_temp_c: Option<f64>,
+    #[serde(default)]
     pub notes: Option<String>,
+    #[serde(default)]
+    pub gpu_catalog_id: Option<String>,
+    #[serde(default)]
+    pub gpu_architecture: Option<String>,
+    #[serde(default)]
+    pub gpu_memory_type: Option<String>,
+    #[serde(default)]
+    pub gpu_memory_bus_bit: Option<i64>,
+    #[serde(default)]
+    pub gpu_memory_bandwidth_gbps: Option<f64>,
+    #[serde(default)]
+    pub gpu_pcie_interface: Option<String>,
+    #[serde(default)]
+    pub gpu_tdp_w: Option<i64>,
+    #[serde(default)]
+    pub gpu_fp8_native: bool,
+    #[serde(default)]
+    pub cpu_catalog_id: Option<String>,
+    #[serde(default)]
+    pub cpu_vendor: Option<String>,
+    #[serde(default)]
+    pub cpu_architecture: Option<String>,
+    #[serde(default)]
+    pub cpu_socket: Option<String>,
+    #[serde(default)]
+    pub cpu_cores: Option<i64>,
+    #[serde(default)]
+    pub cpu_threads: Option<i64>,
+    #[serde(default)]
+    pub chipset_id: Option<String>,
+    #[serde(default)]
+    pub chipset_name: Option<String>,
+    #[serde(default)]
+    pub motherboard_model: Option<String>,
+    #[serde(default)]
+    pub bios_version: Option<String>,
+    #[serde(default)]
+    pub ram_catalog_id: Option<String>,
+    #[serde(default)]
+    pub ram_type: Option<String>,
+    #[serde(default)]
+    pub ram_speed_mts: Option<i64>,
+    #[serde(default)]
+    pub ram_timings: Option<String>,
+    #[serde(default)]
+    pub ram_channels: Option<String>,
+    #[serde(default)]
+    pub ram_ecc: bool,
+    #[serde(default)]
+    pub storage_spec: Option<String>,
+    #[serde(default)]
+    pub psu_spec: Option<String>,
+    #[serde(default)]
+    pub os_version: Option<String>,
+    #[serde(default)]
+    pub power_plan: Option<String>,
+    #[serde(default)]
+    pub chassis_cooling: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -475,6 +570,116 @@ pub struct PreswapStep {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CatalogGpu {
+    pub id: String,
+    pub vendor: String,
+    pub family: String,
+    pub model_name: String,
+    pub architecture: String,
+    pub vram_mb: i64,
+    pub memory_type: String,
+    pub memory_bus_bit: i64,
+    pub memory_bandwidth_gbps: f64,
+    pub pcie_interface: String,
+    pub tdp_w: i64,
+    pub fp8_native: bool,
+    pub preferred_backend: String,
+    pub release_year: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogCpu {
+    pub id: String,
+    pub vendor: String,
+    pub family: String,
+    pub model_name: String,
+    pub architecture: String,
+    pub socket: String,
+    pub cores: i64,
+    pub threads: i64,
+    pub base_clock_ghz: f64,
+    pub boost_clock_ghz: f64,
+    pub l3_cache_mb: i64,
+    pub tdp_w: i64,
+    pub supported_memory: String,
+    pub pcie_version: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogChipset {
+    pub id: String,
+    pub vendor: String,
+    pub name: String,
+    pub socket: String,
+    pub pcie_gpu_gen: String,
+    pub pcie_nvme_gen: String,
+    pub memory_types: Vec<String>,
+    pub max_memory_channels: i64,
+    pub supports_rebar: bool,
+    pub notes: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogMemoryKit {
+    pub id: String,
+    pub label: String,
+    pub mem_type: String,
+    pub speed_mts: i64,
+    pub cas_latency: i64,
+    pub timings: String,
+    pub bandwidth_gbps_dual: f64,
+    pub form_factor: String,
+    pub ecc: bool,
+    pub profile_standard: String,
+    pub capacities_gb: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogPlatformOption {
+    pub id: String,
+    pub label: String,
+    pub spec: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogPlatformOptions {
+    pub storage: Vec<CatalogPlatformOption>,
+    pub psus: Vec<CatalogPlatformOption>,
+    pub displays: Vec<CatalogPlatformOption>,
+    pub os_configs: Vec<CatalogPlatformOption>,
+    pub cooling_options: Vec<CatalogPlatformOption>,
+    pub ram_capacities_gb: Vec<i64>,
+    pub ram_channel_configs: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HardwareCatalog {
+    pub version: String,
+    pub gpus: Vec<CatalogGpu>,
+    pub cpus: Vec<CatalogCpu>,
+    pub chipsets: Vec<CatalogChipset>,
+    pub memory_kits: Vec<CatalogMemoryKit>,
+    pub platform_options: CatalogPlatformOptions,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogCounts {
+    pub gpus: i64,
+    pub cpus: i64,
+    pub chipsets: i64,
+    pub memory_kits: i64,
+    pub platform_options: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DbDiagnostics {
     pub db_path: String,
     pub journal_mode: String,
@@ -483,6 +688,7 @@ pub struct DbDiagnostics {
     pub runs_count: i64,
     pub telemetry_count: i64,
     pub artifacts_dir: String,
+    pub catalog_counts: CatalogCounts,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

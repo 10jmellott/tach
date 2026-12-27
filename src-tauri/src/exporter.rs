@@ -26,10 +26,53 @@ fn html_escape(val: &str) -> String {
         .replace('"', "&quot;")
 }
 
+fn opt_str(v: &Option<String>) -> &str {
+    v.as_deref().unwrap_or("—")
+}
+
+fn format_ram(p: &crate::models::HardwareProfile) -> String {
+    let mut parts = vec![format!("{} GB", p.ram_gb)];
+    if let Some(ref rt) = p.ram_type {
+        parts.push(rt.clone());
+    }
+    if let Some(mts) = p.ram_speed_mts {
+        parts.push(format!("{mts} MT/s"));
+    }
+    if let Some(ref tim) = p.ram_timings {
+        parts.push(format!("({tim})"));
+    }
+    if let Some(ref ch) = p.ram_channels {
+        parts.push(ch.clone());
+    }
+    if p.ram_ecc {
+        parts.push("ECC".to_string());
+    }
+    parts.join(" ")
+}
+
+fn format_gpu(p: &crate::models::HardwareProfile) -> String {
+    let arch = p.gpu_architecture.as_deref().unwrap_or("—");
+    let mem = p.gpu_memory_type.as_deref().unwrap_or("—");
+    let bus = p.gpu_memory_bus_bit.map(|b| format!("{b}-bit")).unwrap_or_else(|| "—".into());
+    let bw = p.gpu_memory_bandwidth_gbps.map(|b| format!("{b:.0} GB/s")).unwrap_or_else(|| "—".into());
+    let tdp = p.gpu_tdp_w.map(|w| format!("{w}W")).unwrap_or_else(|| "—".into());
+    let fp8 = if p.gpu_fp8_native { "Native FP8" } else { "No Native FP8" };
+    format!(
+        "{} ({arch}, {} MB {mem}, {bus}, {bw}, {}, {tdp}, {fp8})",
+        p.gpu_name,
+        p.vram_mb,
+        opt_str(&p.gpu_pcie_interface)
+    )
+}
+
 fn export_csv(report: &ComparisonReport) -> String {
+    let a = &report.baseline_profile;
+    let b = &report.challenger_profile;
     let mut out = String::from(
-        "preset_id,preset_name,module,metric,unit,baseline_card,baseline_median,challenger_card,challenger_median,abs_delta,pct_delta,speedup,baseline_efficiency,challenger_efficiency,efficiency_label,efficiency_delta_pct,baseline_cv_pct,challenger_cv_pct,unstable_flag,baseline_backend,challenger_backend\n",
+        "preset_id,preset_name,module,metric,unit,baseline_card,baseline_gpu_arch,baseline_cpu,baseline_chipset,baseline_ram,baseline_os,baseline_median,challenger_card,challenger_gpu_arch,challenger_cpu,challenger_chipset,challenger_ram,challenger_os,challenger_median,abs_delta,pct_delta,speedup,baseline_efficiency,challenger_efficiency,efficiency_label,efficiency_delta_pct,baseline_cv_pct,challenger_cv_pct,unstable_flag,baseline_backend,challenger_backend\n",
     );
+    let a_ram = format_ram(a);
+    let b_ram = format_ram(b);
     for row in &report.rows {
         let fields = [
             csv_escape(&row.preset_id),
@@ -37,9 +80,19 @@ fn export_csv(report: &ComparisonReport) -> String {
             row.module_type.as_str().to_string(),
             csv_escape(&row.metric_label),
             csv_escape(&row.unit),
-            csv_escape(&report.baseline_profile.label),
+            csv_escape(&a.label),
+            csv_escape(opt_str(&a.gpu_architecture)),
+            csv_escape(&a.cpu_name),
+            csv_escape(opt_str(&a.chipset_name)),
+            csv_escape(&a_ram),
+            csv_escape(opt_str(&a.os_version)),
             format!("{:.3}", row.baseline_median),
-            csv_escape(&report.challenger_profile.label),
+            csv_escape(&b.label),
+            csv_escape(opt_str(&b.gpu_architecture)),
+            csv_escape(&b.cpu_name),
+            csv_escape(opt_str(&b.chipset_name)),
+            csv_escape(&b_ram),
+            csv_escape(opt_str(&b.os_version)),
             format!("{:.3}", row.challenger_median),
             format!("{:.3}", row.abs_delta),
             format!("{:.2}", row.pct_delta),
@@ -61,16 +114,71 @@ fn export_csv(report: &ComparisonReport) -> String {
 }
 
 fn export_markdown(report: &ComparisonReport) -> String {
+    let a = &report.baseline_profile;
+    let b = &report.challenger_profile;
     let mut md = format!(
         "# GPU Bench Studio — A/B Comparison Report\n\n\
          - **Baseline (Card A):** {} (`{}`)\n\
          - **Challenger (Card B):** {} (`{}`)\n\
-         - **Generated (UTC):** `{}`\n\n",
-        report.baseline_profile.label,
-        report.baseline_profile.gpu_name,
-        report.challenger_profile.label,
-        report.challenger_profile.gpu_name,
-        report.generated_at_utc
+         - **Generated (UTC):** `{}`\n\n\
+         ## Hardware & Platform Record\n\n\
+         | Attribute | {} | {} |\n\
+         | --- | --- | --- |\n\
+         | GPU | {} | {} |\n\
+         | Driver / VBIOS | `{}` / `{}` | `{}` / `{}` |\n\
+         | CPU | {} ({}C/{}T, {}) | {} ({}C/{}T, {}) |\n\
+         | Chipset / Board / BIOS | {} / {} / `{}` | {} / {} / `{}` |\n\
+         | System Memory | {} | {} |\n\
+         | Storage | {} | {} |\n\
+         | PSU | {} | {} |\n\
+         | OS / Power Plan | {} / {} | {} / {} |\n\
+         | Cooling / Ambient | {} / {} | {} / {} |\n\
+         | ReBAR / HAGS | {} / {} | {} / {} |\n\n",
+        a.label,
+        a.gpu_name,
+        b.label,
+        b.gpu_name,
+        report.generated_at_utc,
+        a.label,
+        b.label,
+        format_gpu(a),
+        format_gpu(b),
+        a.driver_version,
+        opt_str(&a.vbios),
+        b.driver_version,
+        opt_str(&b.vbios),
+        a.cpu_name,
+        a.cpu_cores.unwrap_or(0),
+        a.cpu_threads.unwrap_or(0),
+        opt_str(&a.cpu_socket),
+        b.cpu_name,
+        b.cpu_cores.unwrap_or(0),
+        b.cpu_threads.unwrap_or(0),
+        opt_str(&b.cpu_socket),
+        opt_str(&a.chipset_name),
+        opt_str(&a.motherboard_model),
+        opt_str(&a.bios_version),
+        opt_str(&b.chipset_name),
+        opt_str(&b.motherboard_model),
+        opt_str(&b.bios_version),
+        format_ram(a),
+        format_ram(b),
+        opt_str(&a.storage_spec),
+        opt_str(&b.storage_spec),
+        opt_str(&a.psu_spec),
+        opt_str(&b.psu_spec),
+        opt_str(&a.os_version),
+        opt_str(&a.power_plan),
+        opt_str(&b.os_version),
+        opt_str(&b.power_plan),
+        opt_str(&a.chassis_cooling),
+        a.ambient_temp_c.map(|t| format!("{t:.1}°C")).unwrap_or_else(|| "—".into()),
+        opt_str(&b.chassis_cooling),
+        b.ambient_temp_c.map(|t| format!("{t:.1}°C")).unwrap_or_else(|| "—".into()),
+        if a.rebar_enabled { "Enabled" } else { "Off" },
+        if a.hags_enabled { "On" } else { "Off" },
+        if b.rebar_enabled { "Enabled" } else { "Off" },
+        if b.hags_enabled { "On" } else { "Off" },
     );
 
     if let Some(s) = report.avg_llm_speedup {
@@ -113,7 +221,7 @@ fn export_markdown(report: &ComparisonReport) -> String {
     }
 
     if !report.fairness_warnings.is_empty() {
-        md.push_str("\n## Methodological Fairness Controls\n\n");
+        md.push_str("\n## Methodological Fairness & Platform Parity\n\n");
         for w in &report.fairness_warnings {
             md.push_str(&format!("- {w}\n"));
         }
@@ -122,6 +230,8 @@ fn export_markdown(report: &ComparisonReport) -> String {
 }
 
 fn export_html(report: &ComparisonReport) -> String {
+    let a = &report.baseline_profile;
+    let b = &report.challenger_profile;
     let mut rows_html = String::new();
     let mut bars_html = String::new();
     for (idx, row) in report.rows.iter().enumerate() {
@@ -179,6 +289,38 @@ fn export_html(report: &ComparisonReport) -> String {
         ));
     }
 
+    let parity_rows = format!(
+        r#"<tr><td>GPU</td><td>{}</td><td>{}</td></tr>
+           <tr><td>CPU</td><td>{}</td><td>{}</td></tr>
+           <tr><td>Chipset / Board</td><td>{} / {}</td><td>{} / {}</td></tr>
+           <tr><td>Memory</td><td>{}</td><td>{}</td></tr>
+           <tr><td>Storage / PSU</td><td>{} · {}</td><td>{} · {}</td></tr>
+           <tr><td>OS / Power Plan</td><td>{} ({})</td><td>{} ({})</td></tr>
+           <tr><td>Cooling / Ambient</td><td>{} · {}</td><td>{} · {}</td></tr>"#,
+        html_escape(&format_gpu(a)),
+        html_escape(&format_gpu(b)),
+        html_escape(&a.cpu_name),
+        html_escape(&b.cpu_name),
+        html_escape(opt_str(&a.chipset_name)),
+        html_escape(opt_str(&a.motherboard_model)),
+        html_escape(opt_str(&b.chipset_name)),
+        html_escape(opt_str(&b.motherboard_model)),
+        html_escape(&format_ram(a)),
+        html_escape(&format_ram(b)),
+        html_escape(opt_str(&a.storage_spec)),
+        html_escape(opt_str(&a.psu_spec)),
+        html_escape(opt_str(&b.storage_spec)),
+        html_escape(opt_str(&b.psu_spec)),
+        html_escape(opt_str(&a.os_version)),
+        html_escape(opt_str(&a.power_plan)),
+        html_escape(opt_str(&b.os_version)),
+        html_escape(opt_str(&b.power_plan)),
+        html_escape(opt_str(&a.chassis_cooling)),
+        html_escape(&a.ambient_temp_c.map(|t| format!("{t:.1}°C")).unwrap_or_else(|| "—".into())),
+        html_escape(opt_str(&b.chassis_cooling)),
+        html_escape(&b.ambient_temp_c.map(|t| format!("{t:.1}°C")).unwrap_or_else(|| "—".into())),
+    );
+
     let svg_height = (report.rows.len() * 46 + 32).max(120);
     format!(
         r##"<!doctype html>
@@ -189,11 +331,11 @@ fn export_html(report: &ComparisonReport) -> String {
 <style>
   :root {{ color-scheme: dark; }}
   body {{ margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #1F2430; color: #CCCAC2; line-height: 1.5; }}
-  main {{ max-width: 1120px; margin: 0 auto; padding: 32px 24px; }}
+  main {{ max-width: 1180px; margin: 0 auto; padding: 32px 24px; }}
   h1, h2 {{ color: #EAE8E1; margin: 0 0 8px; }}
   .meta {{ color: #A9B1C2; margin-bottom: 24px; font-size: 14px; }}
   .kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 24px; }}
-  .card {{ background: #242936; border: 1px solid #2B3242; border-radius: 8px; padding: 16px; }}
+  .card {{ background: #242936; border: 1px solid #2B3242; border-radius: 8px; padding: 16px; margin-bottom: 24px; }}
   .kpi-val {{ font-size: 26px; font-weight: 700; color: #FFCC66; margin-top: 6px; font-variant-numeric: tabular-nums; }}
   table {{ width: 100%; border-collapse: collapse; background: #242936; border: 1px solid #2B3242; border-radius: 8px; overflow: hidden; }}
   th, td {{ padding: 10px 12px; border-bottom: 1px solid #2B3242; text-align: left; font-size: 13px; }}
@@ -216,7 +358,14 @@ fn export_html(report: &ComparisonReport) -> String {
     <div class="card"><div>Gaming Speedup</div><div class="kpi-val">{gaming}</div></div>
     <div class="card"><div>Avg Efficiency Δ</div><div class="kpi-val">{eff}</div></div>
   </section>
-  <section class="card" style="margin-bottom:24px;">
+  <section class="card">
+    <h2>Hardware &amp; Platform Record</h2>
+    <table>
+      <thead><tr><th>Component</th><th>{a_label}</th><th>{b_label}</th></tr></thead>
+      <tbody>{parity_rows}</tbody>
+    </table>
+  </section>
+  <section class="card">
     <h2>Relative Throughput Comparison</h2>
     <div class="legend">
       <span><span class="swatch" style="background:#73D0FF"></span>{a_label}</span>
@@ -236,15 +385,16 @@ fn export_html(report: &ComparisonReport) -> String {
 </main>
 </body>
 </html>"##,
-        a_label = html_escape(&report.baseline_profile.label),
-        a_gpu = html_escape(&report.baseline_profile.gpu_name),
-        b_label = html_escape(&report.challenger_profile.label),
-        b_gpu = html_escape(&report.challenger_profile.gpu_name),
+        a_label = html_escape(&a.label),
+        a_gpu = html_escape(&a.gpu_name),
+        b_label = html_escape(&b.label),
+        b_gpu = html_escape(&b.gpu_name),
         ts = html_escape(&report.generated_at_utc),
         llm = report.avg_llm_speedup.map(|v| format!("{v:.2}x")).unwrap_or_else(|| "—".into()),
         comfy = report.avg_comfy_speedup.map(|v| format!("{v:.2}x")).unwrap_or_else(|| "—".into()),
         gaming = report.avg_gaming_speedup.map(|v| format!("{v:.2}x")).unwrap_or_else(|| "—".into()),
         eff = report.avg_efficiency_delta_pct.map(|v| format!("{v:+.1}%")).unwrap_or_else(|| "—".into()),
+        parity_rows = parity_rows,
         svg_height = svg_height,
         bars_html = bars_html,
         rows_html = rows_html,
@@ -257,15 +407,15 @@ mod tests {
     use crate::models::{HardwareProfile, ModuleType, PresetComparisonRow};
 
     fn sample_report() -> ComparisonReport {
-        let mk_profile = |id: &str, label: &str, gpu: &str| HardwareProfile {
+        let mk_profile = |id: &str, label: &str, gpu: &str, arch: &str, fp8: bool| HardwareProfile {
             id: id.into(),
             label: label.into(),
-            gpu_vendor: "AMD".into(),
+            gpu_vendor: if fp8 { "NVIDIA" } else { "AMD" }.into(),
             gpu_name: gpu.into(),
             vram_mb: 16384,
-            driver_version: "24.9.1".into(),
+            driver_version: if fp8 { "572.16" } else { "24.9.1" }.into(),
             vbios: None,
-            cpu_name: "Ryzen 9 5900X".into(),
+            cpu_name: "AMD Ryzen 7 9800X3D".into(),
             ram_gb: 32,
             rebar_enabled: true,
             hags_enabled: true,
@@ -273,11 +423,40 @@ mod tests {
             ambient_temp_c: Some(22.0),
             notes: None,
             created_at: "2026-12-26T00:00:00Z".into(),
+            gpu_catalog_id: None,
+            gpu_architecture: Some(arch.into()),
+            gpu_memory_type: Some(if fp8 { "GDDR6X" } else { "GDDR6" }.into()),
+            gpu_memory_bus_bit: Some(256),
+            gpu_memory_bandwidth_gbps: Some(if fp8 { 736.0 } else { 576.0 }),
+            gpu_pcie_interface: Some("PCIe 4.0 x16".into()),
+            gpu_tdp_w: Some(if fp8 { 320 } else { 335 }),
+            gpu_fp8_native: fp8,
+            cpu_catalog_id: Some("amd-r7-9800x3d".into()),
+            cpu_vendor: Some("AMD".into()),
+            cpu_architecture: Some("Zen 5".into()),
+            cpu_socket: Some("AM5".into()),
+            cpu_cores: Some(8),
+            cpu_threads: Some(16),
+            chipset_id: Some("amd-x670e".into()),
+            chipset_name: Some("AMD X670E".into()),
+            motherboard_model: Some("ASUS ROG Crosshair X670E".into()),
+            bios_version: Some("2604".into()),
+            ram_catalog_id: Some("ddr5-6000-cl30".into()),
+            ram_type: Some("DDR5".into()),
+            ram_speed_mts: Some(6000),
+            ram_timings: Some("30-36-36-76".into()),
+            ram_channels: Some("Dual Channel (2 DIMMs)".into()),
+            ram_ecc: false,
+            storage_spec: Some("PCIe 4.0 x4 NVMe SSD".into()),
+            psu_spec: Some("ATX 3.0 1000W".into()),
+            os_version: Some("Windows 11 Pro 24H2".into()),
+            power_plan: Some("High Performance".into()),
+            chassis_cooling: Some("Closed Mid-Tower (360mm AIO)".into()),
         };
         ComparisonReport {
             generated_at_utc: "2026-12-26T12:00:00Z".into(),
-            baseline_profile: mk_profile("a", "Card A", "RX 6950 XT"),
-            challenger_profile: mk_profile("b", "Card B", "RTX 4080 Super"),
+            baseline_profile: mk_profile("a", "Card A", "RX 6950 XT", "RDNA 2", false),
+            challenger_profile: mk_profile("b", "Card B", "RTX 4080 Super", "Ada Lovelace", true),
             rows: vec![PresetComparisonRow {
                 preset_id: "LLM-Code-Gen".into(),
                 preset_name: "LLM Code Gen".into(),
@@ -314,15 +493,21 @@ mod tests {
         let html = export_comparison(&r, &ExportFormat::Html).unwrap();
         assert!(html.contains("<!doctype html>"));
         assert!(html.contains("LLM-Code-Gen"));
+        assert!(html.contains("AMD X670E"));
+        assert!(html.contains("DDR5 6000 MT/s"));
 
         let csv = export_comparison(&r, &ExportFormat::Csv).unwrap();
         assert!(csv.starts_with("preset_id,"));
-        assert!(csv.contains("LLM-Code-Gen"));
+        assert!(csv.contains("baseline_chipset"));
+        assert!(csv.contains("AMD X670E"));
 
         let json = export_comparison(&r, &ExportFormat::Json).unwrap();
         assert!(json.contains("\"avgLlmSpeedup\""));
+        assert!(json.contains("\"ramTimings\""));
 
         let md = export_comparison(&r, &ExportFormat::Markdown).unwrap();
         assert!(md.contains("| `LLM-Code-Gen` |"));
+        assert!(md.contains("Hardware & Platform Record"));
+        assert!(md.contains("30-36-36-76"));
     }
 }
