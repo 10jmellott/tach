@@ -79,24 +79,28 @@ const parityRows = computed(() => {
   const fmtMon = (raw: string) => {
     try {
       const m = JSON.parse(raw) as { primary?: string; secondary?: string; hdrEnabled?: boolean }
-      return [m.primary, m.secondary, m.hdrEnabled ? 'HDR' : 'SDR'].filter(Boolean).join(' + ')
+      const parts = [m.primary, m.secondary].filter((s): s is string => Boolean(s && s.trim() && s.trim() !== '-'))
+      if (!parts.length) return '-'
+      const joined = parts.join(' + ')
+      if (/HDR|SDR/i.test(joined)) return joined
+      return `${joined} ${m.hdrEnabled ? 'HDR' : 'SDR'}`
     } catch {
-      return raw || '—'
+      return raw || '-'
     }
   }
   const fields: Array<{ spec: string; a: string; b: string }> = [
-    { spec: 'GPU Model', a: a.gpuName, b: b.gpuName },
-    { spec: 'Architecture / VRAM', a: `${a.gpuArchitecture ?? '—'} · ${Math.round(a.vramMb / 1024)} GB`, b: `${b.gpuArchitecture ?? '—'} · ${Math.round(b.vramMb / 1024)} GB` },
-    { spec: 'Memory / BW', a: `${a.gpuMemoryType ?? '—'} · ${a.gpuMemoryBusBit ?? '?'}b · ${a.gpuMemoryBandwidthGbps ?? '?'} GB/s`, b: `${b.gpuMemoryType ?? '—'} · ${b.gpuMemoryBusBit ?? '?'}b · ${b.gpuMemoryBandwidthGbps ?? '?'} GB/s` },
-    { spec: 'PCIe / TDP / FP8', a: `${a.gpuPcieInterface ?? '—'} · ${a.gpuTdpW ?? '?'}W · FP8:${a.gpuFp8Native ? 'Yes' : 'No'}`, b: `${b.gpuPcieInterface ?? '—'} · ${b.gpuTdpW ?? '?'}W · FP8:${b.gpuFp8Native ? 'Yes' : 'No'}` },
-    { spec: 'CPU / Socket', a: `${a.cpuName} (${a.cpuSocket ?? '—'})`, b: `${b.cpuName} (${b.cpuSocket ?? '—'})` },
-    { spec: 'Chipset / Board', a: `${a.chipsetName ?? '—'} · ${a.motherboardModel ?? '—'}`, b: `${b.chipsetName ?? '—'} · ${b.motherboardModel ?? '—'}` },
-    { spec: 'System Memory', a: `${a.ramGb} GB ${a.ramType ?? ''} @ ${a.ramSpeedMts ?? '?'} MT/s${a.ramEcc ? ' ECC' : ''}`, b: `${b.ramGb} GB ${b.ramType ?? ''} @ ${b.ramSpeedMts ?? '?'} MT/s${b.ramEcc ? ' ECC' : ''}` },
-    { spec: 'Storage / PSU', a: `${a.storageSpec ?? '—'} · ${a.psuSpec ?? '—'}`, b: `${b.storageSpec ?? '—'} · ${b.psuSpec ?? '—'}` },
-    { spec: 'OS / Power Plan', a: `${a.osVersion ?? '—'} · ${a.powerPlan ?? '—'}`, b: `${b.osVersion ?? '—'} · ${b.powerPlan ?? '—'}` },
-    { spec: 'ReBAR / HAGS', a: `${a.rebarEnabled ? 'On' : 'Off'} / ${a.hagsEnabled ? 'On' : 'Off'}`, b: `${b.rebarEnabled ? 'On' : 'Off'} / ${b.hagsEnabled ? 'On' : 'Off'}` },
+    { spec: 'GPU Model', a: a.gpuName || '-', b: b.gpuName || '-' },
+    { spec: 'Architecture / VRAM', a: `${a.gpuArchitecture ?? '-'} · ${a.vramMb ? `${Math.round(a.vramMb / 1024)} GB` : '-'}`, b: `${b.gpuArchitecture ?? '-'} · ${b.vramMb ? `${Math.round(b.vramMb / 1024)} GB` : '-'}` },
+    { spec: 'Memory / BW', a: `${a.gpuMemoryType ?? '-'} · ${a.gpuMemoryBusBit ?? '-'}b · ${a.gpuMemoryBandwidthGbps ?? '-'} GB/s`, b: `${b.gpuMemoryType ?? '-'} · ${b.gpuMemoryBusBit ?? '-'}b · ${b.gpuMemoryBandwidthGbps ?? '-'} GB/s` },
+    { spec: 'PCIe / TDP / FP8', a: `${a.gpuPcieInterface ?? '-'} · ${a.gpuTdpW ?? '-'}W · FP8:${a.gpuFp8Native ? 'Yes' : 'No'}`, b: `${b.gpuPcieInterface ?? '-'} · ${b.gpuTdpW ?? '-'}W · FP8:${b.gpuFp8Native ? 'Yes' : 'No'}` },
+    { spec: 'CPU / Socket', a: `${a.cpuName || '-'} (${a.cpuSocket ?? '-'})`, b: `${b.cpuName || '-'} (${b.cpuSocket ?? '-'})` },
+    { spec: 'Chipset / Board', a: `${a.chipsetName ?? '-'} · ${a.motherboardModel ?? '-'}`, b: `${b.chipsetName ?? '-'} · ${b.motherboardModel ?? '-'}` },
+    { spec: 'System Memory', a: `${a.ramGb ? `${a.ramGb} GB` : '-'} ${a.ramType ?? ''} @ ${a.ramSpeedMts ?? '-'} MT/s${a.ramEcc ? ' ECC' : ''}`, b: `${b.ramGb ? `${b.ramGb} GB` : '-'} ${b.ramType ?? ''} @ ${b.ramSpeedMts ?? '-'} MT/s${b.ramEcc ? ' ECC' : ''}` },
+    { spec: 'Storage / PSU', a: `${a.storageSpec ?? '-'} · ${a.psuSpec ?? '-'}`, b: `${b.storageSpec ?? '-'} · ${b.psuSpec ?? '-'}` },
+    { spec: 'OS / Power Plan', a: `${a.osVersion ?? '-'} · ${a.powerPlan ?? '-'}`, b: `${b.osVersion ?? '-'} · ${b.powerPlan ?? '-'}` },
+    { spec: 'ReBAR / HAGS', a: `${a.rebarEnabled ? 'On' : '-'} / ${a.hagsEnabled ? 'On' : '-'}`, b: `${b.rebarEnabled ? 'On' : '-'} / ${b.hagsEnabled ? 'On' : '-'}` },
     { spec: 'Displays', a: fmtMon(a.monitorConfigJson), b: fmtMon(b.monitorConfigJson) },
-    { spec: 'Cooling / Ambient', a: `${a.chassisCooling ?? '—'} · ${a.ambientTempC != null ? `${a.ambientTempC.toFixed(1)}°C` : '—'}`, b: `${b.chassisCooling ?? '—'} · ${b.ambientTempC != null ? `${b.ambientTempC.toFixed(1)}°C` : '—'}` },
+    { spec: 'Cooling / Ambient', a: `${a.chassisCooling ?? '-'} · ${a.ambientTempC != null ? `${a.ambientTempC.toFixed(1)}°C` : '-'}`, b: `${b.chassisCooling ?? '-'} · ${b.ambientTempC != null ? `${b.ambientTempC.toFixed(1)}°C` : '-'}` },
   ]
   return fields.map((f) => ({
     id: f.spec,
@@ -183,7 +187,6 @@ async function handleExport(format: ExportFormat) {
             v-model="store.baselineProfileId"
             label="Baseline"
             :options="profileOptions"
-            mode="native"
             @update:model-value="store.refreshComparison()"
           />
         </div>
@@ -193,7 +196,6 @@ async function handleExport(format: ExportFormat) {
             v-model="store.challengerProfileId"
             label="Comparison"
             :options="profileOptions"
-            mode="native"
             @update:model-value="store.refreshComparison()"
           />
         </div>

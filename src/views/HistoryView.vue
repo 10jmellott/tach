@@ -241,8 +241,8 @@ async function handleImportCsv() {
           placeholder="Search preset or profile…"
           style="flex: 1; min-width: 220px"
         />
-        <AyuSelect v-model="moduleFilter" :options="moduleOptions" mode="native" />
-        <AyuSelect v-model="profileFilter" :options="profileOptions" mode="native" />
+        <AyuSelect v-model="moduleFilter" :options="moduleOptions" />
+        <AyuSelect v-model="profileFilter" :options="profileOptions" />
         <AyuSwitch v-model="unstableOnly" label="CV &gt; 5% only" />
       </div>
     </AyuCard>
@@ -299,7 +299,7 @@ async function handleImportCsv() {
     >
       <form class="gbs-stack" @submit.prevent="handleImportCsv">
         <div class="gbs-form-grid">
-          <AyuSelect v-model="importForm.presetId" label="Target Preset" :options="gamingPresetOptions" mode="native" />
+          <AyuSelect v-model="importForm.presetId" label="Target Preset" :options="gamingPresetOptions" />
           <AyuInput v-model="importForm.gameTitle" label="Game Title" />
           <AyuInput v-model="importForm.resolution" label="Resolution" mono />
           <AyuInput v-model="importForm.avgPowerW" label="Avg Board Power (W)" inputmode="numeric" mono />

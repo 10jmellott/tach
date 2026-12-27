@@ -1,10 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
-  AYU_ACCENTS,
   AYU_APPEARANCES,
-  AYU_PANEL_BACKGROUNDS,
-  AYU_RADII,
   AYU_SCALINGS,
   AyuBadge,
   AyuButton,
@@ -17,10 +14,7 @@ import {
   AyuToggleGroup,
   useAyuTheme,
   useToast,
-  type AyuAccentColor,
   type AyuAppearance,
-  type AyuPanelBackground,
-  type AyuRadius,
   type AyuScaling,
 } from '@10jmellott/ayu-radix'
 import type { DataListItem } from '@10jmellott/ayu-radix/components/DataList.vue'
@@ -29,7 +23,26 @@ import type { AppSettings } from '@/types/bench'
 
 const store = useBenchStore()
 const toast = useToast()
-const { appearance, accentColor, radius, scaling, panelBackground, resetTheme } = useAyuTheme()
+const { appearance, scaling, resetTheme } = useAyuTheme()
+const presentmonInputRef = ref<HTMLInputElement | null>(null)
+
+function triggerPresentmonBrowse() {
+  presentmonInputRef.value?.click()
+}
+
+function onPresentmonFileSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  const withPath = file as File & { path?: string }
+  draft.value.presentmonPath = withPath.path || file.name
+  toast.push({
+    title: 'PresentMon executable selected',
+    description: `Set path to ${draft.value.presentmonPath}. Click Save Settings to apply.`,
+    variant: 'info',
+  })
+  input.value = ''
+}
 
 const draft = ref<AppSettings>({ ...store.settings })
 const pollingStr = ref(String(store.settings.pollingIntervalMs))
@@ -132,23 +145,9 @@ function setAppearance(v: string | string[]) {
   if (val) appearance.value = val as AyuAppearance
 }
 
-function setAccent(v: string) {
-  accentColor.value = v as AyuAccentColor
-}
-
-function setRadius(v: string | string[]) {
-  const val = Array.isArray(v) ? v[0] : v
-  if (val) radius.value = val as AyuRadius
-}
-
 function setScaling(v: string | string[]) {
   const val = Array.isArray(v) ? v[0] : v
   if (val) scaling.value = val as AyuScaling
-}
-
-function setPanelBg(v: string | string[]) {
-  const val = Array.isArray(v) ? v[0] : v
-  if (val) panelBackground.value = val as AyuPanelBackground
 }
 </script>
 
@@ -229,14 +228,13 @@ function setPanelBg(v: string | string[]) {
           <AyuInput v-model="draft.ollamaEndpoint" label="Ollama Native URL" mono placeholder="http://127.0.0.1:11434" />
           <AyuInput v-model="draft.openaiEndpoint" label="OpenAI-Compatible SSE URL" mono placeholder="http://127.0.0.1:1234" />
           <AyuInput v-model="draft.comfyuiEndpoint" label="ComfyUI Service URL" mono placeholder="http://127.0.0.1:8188" />
-          <AyuInput v-model="draft.presentmonPath" label="PresentMon Executable Path" mono placeholder="PresentMon.exe" />
         </div>
       </AyuCard>
 
-      <!-- Ayu Radix Theme Customizer -->
+      <!-- Theme -->
       <AyuCard variant="elevated" padding="lg">
         <div class="gbs-card-head">
-          <h2 class="gbs-section-title">Ayu Radix Theme Customizer</h2>
+          <h2 class="gbs-section-title">Theme</h2>
           <AyuButton size="sm" variant="ghost" @click="resetTheme">
             <AyuIcon name="rotateCcw" size="sm" />
             Reset
@@ -257,35 +255,6 @@ function setPanelBg(v: string | string[]) {
           </div>
 
           <div class="gbs-theme-row">
-            <span class="gbs-theme-label">Accent</span>
-            <div class="gbs-swatch-row">
-              <button
-                v-for="accent in AYU_ACCENTS"
-                :key="accent.id"
-                type="button"
-                class="gbs-swatch"
-                :class="{ 'gbs-swatch--active': accentColor === accent.id }"
-                :aria-label="`Set accent color to ${accent.label}`"
-                :aria-pressed="accentColor === accent.id"
-                :style="{ backgroundColor: `var(${accent.cssVar})` }"
-                @click="setAccent(accent.id)"
-              />
-            </div>
-          </div>
-
-          <div class="gbs-theme-row">
-            <span class="gbs-theme-label">Radius</span>
-            <AyuToggleGroup
-              :model-value="radius"
-              :options="AYU_RADII.map((r) => ({ value: r.id, label: r.label }))"
-              size="sm"
-              variant="soft"
-              aria-label="Corner radius"
-              @update:model-value="setRadius"
-            />
-          </div>
-
-          <div class="gbs-theme-row">
             <span class="gbs-theme-label">Scaling</span>
             <AyuToggleGroup
               :model-value="scaling"
@@ -296,21 +265,52 @@ function setPanelBg(v: string | string[]) {
               @update:model-value="setScaling"
             />
           </div>
-
-          <div class="gbs-theme-row">
-            <span class="gbs-theme-label">Panel Surface</span>
-            <AyuToggleGroup
-              :model-value="panelBackground"
-              :options="AYU_PANEL_BACKGROUNDS.map((p) => ({ value: p.id, label: p.label }))"
-              size="sm"
-              variant="soft"
-              aria-label="Panel background style"
-              @update:model-value="setPanelBg"
-            />
-          </div>
         </div>
       </AyuCard>
     </div>
+
+    <!-- Dedicated PresentMon Setup Section -->
+    <AyuCard variant="elevated" padding="lg">
+      <div class="gbs-card-head">
+        <h2 class="gbs-section-title">PresentMon Setup</h2>
+        <AyuBadge tone="info" variant="soft" mono>Windows ETW</AyuBadge>
+      </div>
+      <div class="gbs-stack">
+        <p class="gbs-muted-sm">
+          Tach uses Intel PresentMon to capture low-overhead frame times, 1% lows, and stutter metrics during gaming benchmarks.
+        </p>
+        <div class="gbs-file-row">
+          <div class="gbs-file-input">
+            <AyuInput
+              v-model="draft.presentmonPath"
+              label="PresentMon Executable Path"
+              mono
+              placeholder="C:\Tools\PresentMon\PresentMon.exe"
+            />
+          </div>
+          <input
+            ref="presentmonInputRef"
+            type="file"
+            accept=".exe"
+            class="gbs-hidden-file"
+            aria-label="Select PresentMon executable"
+            @change="onPresentmonFileSelected"
+          />
+          <AyuButton type="button" variant="secondary" @click="triggerPresentmonBrowse">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+            </svg>
+            Browse .exe
+          </AyuButton>
+        </div>
+        <ol class="gbs-setup-steps">
+          <li>Download the official console release (<code>PresentMon-*.exe</code>) from Intel's PresentMon GitHub releases page.</li>
+          <li>Place the executable in a permanent local folder (for example, <code>C:\Tools\PresentMon\PresentMon.exe</code>) and select it with <strong>Browse .exe</strong> above.</li>
+          <li>Run Tach as <strong>Administrator</strong> when capturing live games so PresentMon can access Windows ETW frame events.</li>
+          <li>Click <strong>Save Settings</strong> to store the path locally for automatic invocation.</li>
+        </ol>
+      </div>
+    </AyuCard>
   </section>
 </template>
 
@@ -318,6 +318,42 @@ function setPanelBg(v: string | string[]) {
 .gbs-muted-sm {
   font-size: var(--text-body-sm);
   color: var(--text-muted);
+}
+
+.gbs-file-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.gbs-file-input {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.gbs-hidden-file {
+  display: none;
+}
+
+.gbs-setup-steps {
+  margin: 0;
+  padding-inline-start: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-body-sm);
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.gbs-setup-steps code {
+  font-family: var(--font-code);
+  font-size: var(--text-code-sm);
+  color: var(--text-strong);
+  background-color: var(--bg-panel);
+  padding: 1px var(--space-1);
+  border-radius: var(--radius-2);
 }
 
 .gbs-theme-row {

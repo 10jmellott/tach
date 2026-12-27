@@ -30,28 +30,28 @@ const form = reactive({
   label: '',
   driverVersion: '',
   vbios: '',
-  ambientTempC: '22.5',
+  ambientTempC: '',
   notes: '',
   // GPU
   gpuCatalogId: '',
-  gpuVendor: 'NVIDIA',
+  gpuVendor: '',
   gpuName: '',
   gpuArchitecture: '',
-  vramMb: '16384',
-  gpuMemoryType: 'GDDR6X',
-  gpuMemoryBusBit: '256',
-  gpuMemoryBandwidthGbps: '736',
-  gpuPcieInterface: 'PCIe 4.0 x16',
-  gpuTdpW: '320',
+  vramMb: '',
+  gpuMemoryType: '',
+  gpuMemoryBusBit: '',
+  gpuMemoryBandwidthGbps: '',
+  gpuPcieInterface: '',
+  gpuTdpW: '',
   gpuFp8Native: false,
   // CPU
   cpuCatalogId: '',
-  cpuVendor: 'AMD',
+  cpuVendor: '',
   cpuName: '',
   cpuArchitecture: '',
-  cpuSocket: 'AM5',
-  cpuCores: '8',
-  cpuThreads: '16',
+  cpuSocket: '',
+  cpuCores: '',
+  cpuThreads: '',
   // Chipset & Board
   chipsetId: '',
   chipsetName: '',
@@ -59,28 +59,24 @@ const form = reactive({
   biosVersion: '',
   // Memory
   ramCatalogId: '',
-  ramGb: '32',
-  ramType: 'DDR5',
-  ramSpeedMts: '6000',
-  ramTimings: '30-36-36-76',
-  ramChannels: 'Dual Channel (2 DIMMs)',
+  ramGb: '',
+  ramType: '',
+  ramSpeedMts: '',
+  ramTimings: '',
+  ramChannels: '',
   ramEcc: false,
   // Platform & Environment
-  storagePresetId: '',
-  storageSpec: 'PCIe 4.0 x4 NVMe SSD',
-  psuPresetId: '',
-  psuSpec: 'ATX 3.0 1000W (80+ Gold, 12VHPWR 600W)',
-  primaryDisplay: '3840x2160@144Hz HDR',
-  secondaryDisplay: '2560x1440@144Hz SDR',
-  hdrEnabled: true,
-  vrrMode: 'FreeSync / G-Sync Compatible',
-  osPresetId: '',
-  osVersion: 'Windows 11 Pro 24H2',
-  powerPlan: 'High Performance',
-  coolingPresetId: '',
-  chassisCooling: 'Closed Mid-Tower (360mm AIO)',
-  rebarEnabled: true,
-  hagsEnabled: true,
+  storageSpec: '',
+  psuSpec: '',
+  primaryDisplay: '',
+  secondaryDisplay: '',
+  hdrEnabled: false,
+  vrrMode: '',
+  osVersion: '',
+  powerPlan: '',
+  chassisCooling: '',
+  rebarEnabled: false,
+  hagsEnabled: false,
 })
 
 const catalog = computed(() => store.catalog)
@@ -160,31 +156,6 @@ const ramChannelOptions = computed(() =>
     label: c,
   }))
 )
-
-const storageOptions = computed(() => [
-  { value: '', label: 'Custom / keep manual spec' },
-  ...(catalog.value?.platformOptions.storage ?? []).map((o) => ({ value: o.id, label: `${o.label} — ${o.spec}` })),
-])
-
-const psuOptions = computed(() => [
-  { value: '', label: 'Custom / keep manual spec' },
-  ...(catalog.value?.platformOptions.psus ?? []).map((o) => ({ value: o.id, label: `${o.label} — ${o.spec}` })),
-])
-
-const displayOptions = computed(() => [
-  { value: '', label: 'Custom / manual display string' },
-  ...(catalog.value?.platformOptions.displays ?? []).map((o) => ({ value: o.spec, label: `${o.label} (${o.spec})` })),
-])
-
-const osOptions = computed(() => [
-  { value: '', label: 'Custom / keep manual OS' },
-  ...(catalog.value?.platformOptions.osConfigs ?? []).map((o) => ({ value: o.id, label: `${o.label} — ${o.spec}` })),
-])
-
-const coolingOptions = computed(() => [
-  { value: '', label: 'Custom / keep manual cooling' },
-  ...(catalog.value?.platformOptions.coolingOptions ?? []).map((o) => ({ value: o.id, label: `${o.label} — ${o.spec}` })),
-])
 
 const editProfileOptions = computed(() => [
   { value: '', label: 'Create new blank profile' },
@@ -268,39 +239,56 @@ function applyMemoryCatalog(id: string) {
   }
 }
 
-function applyStoragePreset(id: string) {
-  form.storagePresetId = id
-  const opt = catalog.value?.platformOptions.storage.find((o) => o.id === id)
-  if (opt) form.storageSpec = opt.spec
-}
+async function autoDetectSystem() {
+  try {
+    const info = await store.detectSystemInfo()
+    if (info.gpuVendor) form.gpuVendor = info.gpuVendor
+    if (info.gpuName) {
+      form.gpuName = info.gpuName
+      if (!form.label.trim()) form.label = info.gpuName
+    }
+    if (info.vramMb != null) form.vramMb = String(info.vramMb)
+    if (info.driverVersion) form.driverVersion = info.driverVersion
+    if (info.cpuVendor) form.cpuVendor = info.cpuVendor
+    if (info.cpuName) form.cpuName = info.cpuName
+    if (info.cpuCores != null) form.cpuCores = String(info.cpuCores)
+    if (info.cpuThreads != null) form.cpuThreads = String(info.cpuThreads)
+    if (info.motherboardModel) form.motherboardModel = info.motherboardModel
+    if (info.biosVersion) form.biosVersion = info.biosVersion
+    if (info.ramGb != null) form.ramGb = String(info.ramGb)
+    if (info.ramType) form.ramType = info.ramType
+    if (info.ramSpeedMts != null) form.ramSpeedMts = String(info.ramSpeedMts)
+    if (info.ramChannels) form.ramChannels = info.ramChannels
+    if (typeof info.ramEcc === 'boolean') form.ramEcc = info.ramEcc
+    if (info.storageSpec) form.storageSpec = info.storageSpec
+    if (info.osVersion) form.osVersion = info.osVersion
+    if (info.powerPlan) form.powerPlan = info.powerPlan
+    if (typeof info.hagsEnabled === 'boolean') form.hagsEnabled = info.hagsEnabled
 
-function applyPsuPreset(id: string) {
-  form.psuPresetId = id
-  const opt = catalog.value?.platformOptions.psus.find((o) => o.id === id)
-  if (opt) form.psuSpec = `${opt.label} (${opt.spec})`
-}
+    if (info.displays[0]) {
+      form.primaryDisplay = info.displays[0].spec
+      if (typeof info.displays[0].hdrEnabled === 'boolean') {
+        form.hdrEnabled = info.displays[0].hdrEnabled
+      }
+    }
+    if (info.displays[1]) {
+      form.secondaryDisplay = info.displays[1].spec
+    } else if (info.displays.length === 1) {
+      form.secondaryDisplay = ''
+    }
 
-function applyOsPreset(id: string) {
-  form.osPresetId = id
-  const opt = catalog.value?.platformOptions.osConfigs.find((o) => o.id === id)
-  if (opt) {
-    form.osVersion = opt.label
-    form.powerPlan = opt.spec
+    toast.push({
+      title: 'System detected',
+      description: `Found ${info.displays.length} display${info.displays.length === 1 ? '' : 's'}${info.gpuName ? ` · ${info.gpuName}` : ''}.`,
+      variant: 'success',
+    })
+  } catch (err) {
+    toast.push({
+      title: 'Detection failed',
+      description: err instanceof Error ? err.message : String(err),
+      variant: 'warning',
+    })
   }
-}
-
-function applyCoolingPreset(id: string) {
-  form.coolingPresetId = id
-  const opt = catalog.value?.platformOptions.coolingOptions.find((o) => o.id === id)
-  if (opt) form.chassisCooling = `${opt.label} (${opt.spec})`
-}
-
-function applyPrimaryDisplayPreset(val: string) {
-  if (val) form.primaryDisplay = val
-}
-
-function applySecondaryDisplayPreset(val: string) {
-  if (val) form.secondaryDisplay = val
 }
 
 function resetToCreate() {
@@ -313,62 +301,58 @@ function resetToCreate() {
     label: '',
     driverVersion: '',
     vbios: '',
-    ambientTempC: '22.5',
+    ambientTempC: '',
     notes: '',
     gpuCatalogId: '',
-    gpuVendor: 'NVIDIA',
+    gpuVendor: '',
     gpuName: '',
     gpuArchitecture: '',
-    vramMb: '16384',
-    gpuMemoryType: 'GDDR6X',
-    gpuMemoryBusBit: '256',
-    gpuMemoryBandwidthGbps: '736',
-    gpuPcieInterface: 'PCIe 4.0 x16',
-    gpuTdpW: '320',
+    vramMb: '',
+    gpuMemoryType: '',
+    gpuMemoryBusBit: '',
+    gpuMemoryBandwidthGbps: '',
+    gpuPcieInterface: '',
+    gpuTdpW: '',
     gpuFp8Native: false,
     cpuCatalogId: '',
-    cpuVendor: 'AMD',
+    cpuVendor: '',
     cpuName: '',
     cpuArchitecture: '',
-    cpuSocket: 'AM5',
-    cpuCores: '8',
-    cpuThreads: '16',
+    cpuSocket: '',
+    cpuCores: '',
+    cpuThreads: '',
     chipsetId: '',
     chipsetName: '',
     motherboardModel: '',
     biosVersion: '',
     ramCatalogId: '',
-    ramGb: '32',
-    ramType: 'DDR5',
-    ramSpeedMts: '6000',
-    ramTimings: '30-36-36-76',
-    ramChannels: 'Dual Channel (2 DIMMs)',
+    ramGb: '',
+    ramType: '',
+    ramSpeedMts: '',
+    ramTimings: '',
+    ramChannels: '',
     ramEcc: false,
-    storagePresetId: '',
-    storageSpec: 'PCIe 4.0 x4 NVMe SSD',
-    psuPresetId: '',
-    psuSpec: 'ATX 3.0 1000W (80+ Gold, 12VHPWR 600W)',
-    primaryDisplay: '3840x2160@144Hz HDR',
-    secondaryDisplay: '2560x1440@144Hz SDR',
-    hdrEnabled: true,
-    vrrMode: 'FreeSync / G-Sync Compatible',
-    osPresetId: '',
-    osVersion: 'Windows 11 Pro 24H2',
-    powerPlan: 'High Performance',
-    coolingPresetId: '',
-    chassisCooling: 'Closed Mid-Tower (360mm AIO)',
-    rebarEnabled: true,
-    hagsEnabled: true,
+    storageSpec: '',
+    psuSpec: '',
+    primaryDisplay: '',
+    secondaryDisplay: '',
+    hdrEnabled: false,
+    vrrMode: '',
+    osVersion: '',
+    powerPlan: '',
+    chassisCooling: '',
+    rebarEnabled: false,
+    hagsEnabled: false,
   })
 }
 
 function loadProfileIntoForm(p: HardwareProfile) {
   mode.value = 'edit'
   editingId.value = p.id
-  let primary = '3840x2160@144Hz HDR'
+  let primary = '-'
   let secondary = ''
   let hdrEnabled = false
-  let vrrMode = 'Adaptive Sync'
+  let vrrMode = ''
   try {
     const mon = JSON.parse(p.monitorConfigJson) as {
       primary?: string
@@ -381,7 +365,7 @@ function loadProfileIntoForm(p: HardwareProfile) {
     if (typeof mon.hdrEnabled === 'boolean') hdrEnabled = mon.hdrEnabled
     if (mon.vrrMode) vrrMode = mon.vrrMode
   } catch {
-    // Keep defaults
+    // Keep '-'
   }
 
   Object.assign(form, {
@@ -417,20 +401,16 @@ function loadProfileIntoForm(p: HardwareProfile) {
     ramType: p.ramType ?? '',
     ramSpeedMts: p.ramSpeedMts != null ? String(p.ramSpeedMts) : '',
     ramTimings: p.ramTimings ?? '',
-    ramChannels: p.ramChannels ?? 'Dual Channel (2 DIMMs)',
+    ramChannels: p.ramChannels ?? '',
     ramEcc: p.ramEcc,
-    storagePresetId: '',
     storageSpec: p.storageSpec ?? '',
-    psuPresetId: '',
     psuSpec: p.psuSpec ?? '',
     primaryDisplay: primary,
     secondaryDisplay: secondary,
     hdrEnabled,
     vrrMode,
-    osPresetId: '',
     osVersion: p.osVersion ?? '',
     powerPlan: p.powerPlan ?? '',
-    coolingPresetId: '',
     chassisCooling: p.chassisCooling ?? '',
     rebarEnabled: p.rebarEnabled,
     hagsEnabled: p.hagsEnabled,
@@ -479,21 +459,21 @@ function parseOptFloat(v: string): number | null {
 
 function buildInput(): CreateProfileInput {
   return {
-    label: form.label.trim(),
-    gpuVendor: form.gpuVendor.trim() || 'Other',
-    gpuName: form.gpuName.trim(),
-    vramMb: Number(form.vramMb) || 16384,
-    driverVersion: form.driverVersion.trim() || 'Unknown',
+    label: form.label.trim() || '-',
+    gpuVendor: form.gpuVendor.trim() || '-',
+    gpuName: form.gpuName.trim() || '-',
+    vramMb: Number(form.vramMb) || 0,
+    driverVersion: form.driverVersion.trim() || '-',
     vbios: form.vbios.trim() || null,
-    cpuName: form.cpuName.trim() || 'Unspecified CPU',
-    ramGb: Number(form.ramGb) || 32,
+    cpuName: form.cpuName.trim() || '-',
+    ramGb: Number(form.ramGb) || 0,
     rebarEnabled: form.rebarEnabled,
     hagsEnabled: form.hagsEnabled,
     monitorConfigJson: JSON.stringify({
-      primary: form.primaryDisplay.trim() || '3840x2160@144Hz HDR',
+      primary: form.primaryDisplay.trim() || '-',
       secondary: form.secondaryDisplay.trim() || undefined,
       hdrEnabled: form.hdrEnabled,
-      vrrMode: form.vrrMode.trim() || 'Adaptive Sync',
+      vrrMode: form.vrrMode.trim() || '-',
     }),
     ambientTempC: parseOptFloat(form.ambientTempC),
     notes: form.notes.trim() || null,
@@ -605,12 +585,15 @@ async function handleDelete() {
             <AyuSelect
               :model-value="editingId ?? ''"
               :options="editProfileOptions"
-              mode="native"
               @update:model-value="onSelectEditProfile"
             />
           </div>
         </div>
         <div class="gbs-actions">
+          <AyuButton type="button" variant="secondary" :loading="store.detectingSystem" @click="autoDetectSystem">
+            <AyuIcon name="refresh" size="sm" />
+            Auto-Detect System
+          </AyuButton>
           <AyuButton v-if="mode === 'edit'" type="button" variant="secondary" @click="resetToCreate">
             New Blank Profile
           </AyuButton>
@@ -671,14 +654,13 @@ async function handleDelete() {
       </div>
       <div class="gbs-catalog-pick-row">
         <div class="gbs-filter-narrow">
-          <AyuSelect v-model="gpuVendorFilter" label="Filter Vendor" :options="gpuVendorOptions" mode="native" />
+          <AyuSelect v-model="gpuVendorFilter" label="Filter Vendor" :options="gpuVendorOptions" />
         </div>
         <div class="gbs-filter-grow">
           <AyuSelect
             :model-value="form.gpuCatalogId"
             label="Pick GPU from Seeded Catalog (Auto-Fills Specs)"
             :options="gpuSelectOptions"
-            mode="native"
             @update:model-value="applyGpuCatalog"
           />
         </div>
@@ -705,14 +687,13 @@ async function handleDelete() {
       </div>
       <div class="gbs-catalog-pick-row">
         <div class="gbs-filter-narrow">
-          <AyuSelect v-model="cpuVendorFilter" label="Filter CPU Vendor" :options="cpuVendorOptions" mode="native" />
+          <AyuSelect v-model="cpuVendorFilter" label="Filter CPU Vendor" :options="cpuVendorOptions" />
         </div>
         <div class="gbs-filter-grow">
           <AyuSelect
             :model-value="form.cpuCatalogId"
             label="Pick CPU from Seeded Catalog"
             :options="cpuSelectOptions"
-            mode="native"
             @update:model-value="applyCpuCatalog"
           />
         </div>
@@ -731,7 +712,6 @@ async function handleDelete() {
             :model-value="form.chipsetId"
             label="Pick Motherboard Chipset from Catalog"
             :options="chipsetSelectOptions"
-            mode="native"
             @update:model-value="applyChipsetCatalog"
           />
         </div>
@@ -751,24 +731,23 @@ async function handleDelete() {
       </div>
       <div class="gbs-catalog-pick-row">
         <div class="gbs-filter-narrow">
-          <AyuSelect v-model="ramTypeFilter" label="Filter Memory Type" :options="ramTypeOptions" mode="native" />
+          <AyuSelect v-model="ramTypeFilter" label="Filter Memory Type" :options="ramTypeOptions" />
         </div>
         <div class="gbs-filter-grow">
           <AyuSelect
             :model-value="form.ramCatalogId"
             label="Pick Memory Kit / Speed Tier"
             :options="memorySelectOptions"
-            mode="native"
             @update:model-value="applyMemoryCatalog"
           />
         </div>
       </div>
       <div class="gbs-form-grid">
-        <AyuSelect v-model="form.ramGb" label="Total Capacity" :options="ramCapacityOptions" mode="native" />
+        <AyuSelect v-model="form.ramGb" label="Total Capacity" :options="ramCapacityOptions" />
         <AyuInput v-model="form.ramType" label="Memory Type" placeholder="DDR5 / CUDIMM / DDR4 / LPDDR5X" />
         <AyuInput v-model="form.ramSpeedMts" label="Speed (MT/s)" inputmode="numeric" mono />
         <AyuInput v-model="form.ramTimings" label="Primary Timings" placeholder="30-36-36-76" mono />
-        <AyuSelect v-model="form.ramChannels" label="Channel Topology" :options="ramChannelOptions" mode="native" />
+        <AyuSelect v-model="form.ramChannels" label="Channel Topology" :options="ramChannelOptions" />
       </div>
       <AyuSwitch v-model="form.ramEcc" label="ECC / Registered Memory Enabled" />
     </AyuCard>
@@ -780,55 +759,13 @@ async function handleDelete() {
         <span class="gbs-muted-sm">Ensures reproducible A/B parity records</span>
       </div>
       <div class="gbs-form-grid">
-        <AyuSelect
-          :model-value="form.storagePresetId"
-          label="Storage Preset"
-          :options="storageOptions"
-          mode="native"
-          @update:model-value="applyStoragePreset"
-        />
         <AyuInput v-model="form.storageSpec" label="Storage Spec" placeholder="e.g. PCIe 5.0 x4 NVMe SSD (2 TB)" />
-        <AyuSelect
-          :model-value="form.psuPresetId"
-          label="PSU Preset"
-          :options="psuOptions"
-          mode="native"
-          @update:model-value="applyPsuPreset"
-        />
         <AyuInput v-model="form.psuSpec" label="PSU Spec" placeholder="e.g. ATX 3.1 1000W 80+ Platinum" />
-        <AyuSelect
-          :model-value="''"
-          label="Primary Display Preset"
-          :options="displayOptions"
-          mode="native"
-          @update:model-value="applyPrimaryDisplayPreset"
-        />
-        <AyuInput v-model="form.primaryDisplay" label="Primary Display Topology" mono />
-        <AyuSelect
-          :model-value="''"
-          label="Secondary Display Preset"
-          :options="displayOptions"
-          mode="native"
-          @update:model-value="applySecondaryDisplayPreset"
-        />
-        <AyuInput v-model="form.secondaryDisplay" label="Secondary Display Topology" placeholder="Optional" mono />
+        <AyuInput v-model="form.primaryDisplay" label="Primary Display Topology" placeholder="-" mono />
+        <AyuInput v-model="form.secondaryDisplay" label="Secondary Display Topology" placeholder="-" mono />
         <AyuInput v-model="form.vrrMode" label="VRR / Sync Mode" placeholder="FreeSync / G-Sync Compatible" />
-        <AyuSelect
-          :model-value="form.osPresetId"
-          label="OS / Power Plan Preset"
-          :options="osOptions"
-          mode="native"
-          @update:model-value="applyOsPreset"
-        />
         <AyuInput v-model="form.osVersion" label="Operating System" placeholder="Windows 11 Pro 24H2 / Ubuntu 24.04" />
         <AyuInput v-model="form.powerPlan" label="Power Plan / Governor" placeholder="High Performance / performance" />
-        <AyuSelect
-          :model-value="form.coolingPresetId"
-          label="Chassis / Cooling Preset"
-          :options="coolingOptions"
-          mode="native"
-          @update:model-value="applyCoolingPreset"
-        />
         <AyuInput v-model="form.chassisCooling" label="Chassis &amp; Cooling Spec" placeholder="Open Test Bench / 360mm AIO" />
       </div>
       <div class="gbs-toggle-row">

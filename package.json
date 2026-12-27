@@ -13,7 +13,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "@10jmellott/ayu-radix": "file:./vendor/10jmellott-ayu-radix-2.0.1-v4.tgz",
+    "@10jmellott/ayu-radix": "^2.0.1",
     "@tauri-apps/api": "^2.13.0",
     "vue": "^3.5.48"
   },

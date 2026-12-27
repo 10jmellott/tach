@@ -10,6 +10,7 @@ pub mod models;
 pub mod network;
 pub mod orchestrator;
 pub mod stats;
+pub mod sysdetect;
 pub mod telemetry;
 
 use crate::commands::AppState;
@@ -62,6 +63,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_elevation_status,
             commands::request_admin_relaunch,
+            commands::detect_system_info,
+            commands::detect_displays,
             commands::list_profiles,
             commands::create_profile,
             commands::update_profile,

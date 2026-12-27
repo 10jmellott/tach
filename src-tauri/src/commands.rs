@@ -7,13 +7,14 @@ use crate::exporter::export_comparison;
 use crate::gaming::{import_gaming_capture, ImportGamingRequest};
 use crate::llm::check_llm_endpoint;
 use crate::models::{
-    AppSettings, ComparisonReport, CreateProfileInput, DbDiagnostics, ElevationStatus,
-    EndpointHealth, ExportFormat, GamingCapture, HardwareCatalog, HardwareProfile,
-    OrchestratorState, PreswapStep, RelaunchResult, RunDetail, RunListItem, SuitePreset,
-    TelemetrySample,
+    AppSettings, ComparisonReport, CreateProfileInput, DbDiagnostics, DetectedDisplay,
+    DetectedSystemInfo, ElevationStatus, EndpointHealth, ExportFormat, GamingCapture,
+    HardwareCatalog, HardwareProfile, OrchestratorState, PreswapStep, RelaunchResult, RunDetail,
+    RunListItem, SuitePreset, TelemetrySample,
 };
 use crate::network::validate_local_endpoint;
 use crate::orchestrator::{start_benchmark_run, Orchestrator};
+use crate::sysdetect;
 use crate::telemetry::TelemetryShared;
 use std::sync::Arc;
 use tauri::{AppHandle, State};
@@ -58,6 +59,20 @@ pub async fn request_admin_relaunch(
     })
     .await
     .map_err(|e| format!("Failed to coordinate Administrator relaunch: {e}"))?
+}
+
+#[tauri::command]
+pub async fn detect_system_info() -> Result<DetectedSystemInfo, String> {
+    tokio::task::spawn_blocking(sysdetect::detect_system_info)
+        .await
+        .map_err(|e| format!("System detection task failed: {e}"))
+}
+
+#[tauri::command]
+pub async fn detect_displays() -> Result<Vec<DetectedDisplay>, String> {
+    tokio::task::spawn_blocking(sysdetect::detect_displays)
+        .await
+        .map_err(|e| format!("Display detection task failed: {e}"))
 }
 
 #[tauri::command]

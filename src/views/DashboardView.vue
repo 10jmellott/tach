@@ -5,8 +5,6 @@ import {
   AyuButton,
   AyuCard,
   AyuIcon,
-  AyuSelect,
-  AyuSwitch,
   AyuTable,
   useToast,
 } from '@10jmellott/ayu-radix'
@@ -18,15 +16,93 @@ import { downloadTextFile, exportProfileReport, profileSlug, type ProfileExportF
 const store = useBenchStore()
 const toast = useToast()
 const probing = ref(false)
-const quickDryRun = ref(true)
+
+async function refreshHardwareDetection() {
+  try {
+    const info = await store.detectSystemInfo()
+    const p = store.activeProfile
+    const primary = info.displays[0]?.spec || '-'
+    const secondary = info.displays[1]?.spec || undefined
+    const hdrEnabled = info.displays[0]?.hdrEnabled ?? false
+    const payload = {
+      label: p?.label && p.label !== '-' ? p.label : (info.gpuName || 'Detected System'),
+      gpuVendor: info.gpuVendor || p?.gpuVendor || '-',
+      gpuName: info.gpuName || p?.gpuName || '-',
+      vramMb: info.vramMb ?? p?.vramMb ?? 0,
+      driverVersion: info.driverVersion || p?.driverVersion || '-',
+      vbios: p?.vbios ?? null,
+      cpuName: info.cpuName || p?.cpuName || '-',
+      ramGb: info.ramGb ?? p?.ramGb ?? 0,
+      rebarEnabled: p?.rebarEnabled ?? false,
+      hagsEnabled: info.hagsEnabled ?? p?.hagsEnabled ?? false,
+      monitorConfigJson: JSON.stringify({
+        primary,
+        secondary,
+        hdrEnabled,
+        vrrMode: '-',
+      }),
+      ambientTempC: p?.ambientTempC ?? null,
+      notes: p?.notes ?? 'Auto-detected from local system.',
+      gpuCatalogId: p?.gpuCatalogId ?? null,
+      gpuArchitecture: p?.gpuArchitecture ?? null,
+      gpuMemoryType: p?.gpuMemoryType ?? null,
+      gpuMemoryBusBit: p?.gpuMemoryBusBit ?? null,
+      gpuMemoryBandwidthGbps: p?.gpuMemoryBandwidthGbps ?? null,
+      gpuPcieInterface: p?.gpuPcieInterface ?? null,
+      gpuTdpW: p?.gpuTdpW ?? null,
+      gpuFp8Native: p?.gpuFp8Native ?? false,
+      cpuCatalogId: p?.cpuCatalogId ?? null,
+      cpuVendor: info.cpuVendor || p?.cpuVendor || null,
+      cpuArchitecture: p?.cpuArchitecture ?? null,
+      cpuSocket: p?.cpuSocket ?? null,
+      cpuCores: info.cpuCores ?? p?.cpuCores ?? null,
+      cpuThreads: info.cpuThreads ?? p?.cpuThreads ?? null,
+      chipsetId: p?.chipsetId ?? null,
+      chipsetName: p?.chipsetName ?? null,
+      motherboardModel: info.motherboardModel || p?.motherboardModel || null,
+      biosVersion: info.biosVersion || p?.biosVersion || null,
+      ramCatalogId: p?.ramCatalogId ?? null,
+      ramType: info.ramType || p?.ramType || null,
+      ramSpeedMts: info.ramSpeedMts ?? p?.ramSpeedMts ?? null,
+      ramTimings: p?.ramTimings ?? null,
+      ramChannels: info.ramChannels || p?.ramChannels || null,
+      ramEcc: info.ramEcc ?? p?.ramEcc ?? false,
+      storageSpec: info.storageSpec || p?.storageSpec || null,
+      psuSpec: p?.psuSpec ?? null,
+      osVersion: info.osVersion || p?.osVersion || null,
+      powerPlan: info.powerPlan || p?.powerPlan || null,
+      chassisCooling: p?.chassisCooling ?? null,
+    }
+    if (p) {
+      await store.updateProfile(p.id, payload)
+    } else {
+      await store.createProfile(payload)
+    }
+    toast.push({
+      title: 'Hardware detected',
+      description: `Displays: ${secondary ? `${primary} + ${secondary}` : primary}`,
+      variant: 'success',
+    })
+  } catch (err) {
+    toast.push({
+      title: 'Detection failed',
+      description: err instanceof Error ? err.message : String(err),
+      variant: 'warning',
+    })
+  }
+}
 
 const monitorTopology = computed(() => {
   const raw = store.activeProfile?.monitorConfigJson
-  if (!raw) return { primary: '—', secondary: undefined }
+  if (!raw) return { primary: '-', secondary: undefined }
   try {
-    return JSON.parse(raw) as { primary: string; secondary?: string }
+    const parsed = JSON.parse(raw) as { primary?: string; secondary?: string }
+    return {
+      primary: parsed.primary?.trim() || '-',
+      secondary: parsed.secondary?.trim() || undefined,
+    }
   } catch {
-    return { primary: 'Unknown', secondary: undefined }
+    return { primary: '-', secondary: undefined }
   }
 })
 
@@ -37,16 +113,16 @@ const activeVramLabel = computed(() => {
 
 const profileSubtitle = computed(() => {
   const p = store.activeProfile
-  if (!p) return 'Select or create a hardware profile to start measuring.'
+  if (!p) return 'No hardware profile yet — click Detect Hardware or create one.'
   return [
     p.gpuArchitecture,
-    `${Math.round(p.vramMb / 1024)} GB ${p.gpuMemoryType ?? ''}`.trim(),
-    p.driverVersion,
-    p.cpuName,
-    `${p.ramGb} GB ${p.ramType ?? 'RAM'}${p.ramSpeedMts ? `-${p.ramSpeedMts}` : ''}`,
+    p.vramMb > 0 ? `${Math.round(p.vramMb / 1024)} GB ${p.gpuMemoryType ?? ''}`.trim() : null,
+    p.driverVersion && p.driverVersion !== '-' ? p.driverVersion : null,
+    p.cpuName && p.cpuName !== '-' ? p.cpuName : null,
+    p.ramGb > 0 ? `${p.ramGb} GB ${p.ramType ?? 'RAM'}${p.ramSpeedMts ? `-${p.ramSpeedMts}` : ''}` : null,
   ]
     .filter(Boolean)
-    .join(' · ')
+    .join(' · ') || '-'
 })
 
 const presetOptions = computed(() =>
@@ -118,57 +194,71 @@ const scoreboardRows = computed(() =>
 
 const systemSpecs = computed(() => {
   const p = store.activeProfile
-  if (!p) return []
-  const gpuSpec = [
-    p.gpuArchitecture,
-    p.gpuMemoryType,
-    p.gpuMemoryBusBit ? `${p.gpuMemoryBusBit}-bit` : null,
-    p.gpuMemoryBandwidthGbps ? `${p.gpuMemoryBandwidthGbps} GB/s` : null,
-    p.gpuPcieInterface,
-    p.gpuTdpW ? `${p.gpuTdpW}W` : null,
-  ]
-    .filter(Boolean)
-    .join(' · ')
+  const d = store.detectedSystem
+  const gpuSpec = p
+    ? [
+        p.gpuArchitecture,
+        p.gpuMemoryType,
+        p.gpuMemoryBusBit ? `${p.gpuMemoryBusBit}-bit` : null,
+        p.gpuMemoryBandwidthGbps ? `${p.gpuMemoryBandwidthGbps} GB/s` : null,
+        p.gpuPcieInterface,
+        p.gpuTdpW ? `${p.gpuTdpW}W` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : ''
+  const cpuName = p?.cpuName && p.cpuName !== '-' ? p.cpuName : d?.cpuName || ''
+  const cpuCores = p?.cpuCores ?? d?.cpuCores ?? null
+  const cpuThreads = p?.cpuThreads ?? d?.cpuThreads ?? null
   const cpuSpec = [
-    p.cpuName,
-    p.cpuCores && p.cpuThreads ? `${p.cpuCores}C/${p.cpuThreads}T` : null,
-    p.cpuSocket ? `(${p.cpuSocket})` : null,
+    cpuName,
+    cpuCores && cpuThreads ? `${cpuCores}C/${cpuThreads}T` : null,
+    p?.cpuSocket ? `(${p.cpuSocket})` : null,
   ]
     .filter(Boolean)
     .join(' ')
-  const boardSpec = [p.chipsetName, p.motherboardModel, p.biosVersion ? `BIOS ${p.biosVersion}` : null]
+  const boardSpec = [
+    p?.chipsetName,
+    p?.motherboardModel || d?.motherboardModel,
+    (p?.biosVersion || d?.biosVersion) ? `BIOS ${p?.biosVersion || d?.biosVersion}` : null,
+  ]
     .filter(Boolean)
     .join(' · ')
+  const ramGb = p?.ramGb && p.ramGb > 0 ? p.ramGb : d?.ramGb ?? 0
   const ramSpec = [
-    `${p.ramGb} GB`,
-    p.ramType,
-    p.ramSpeedMts ? `${p.ramSpeedMts} MT/s` : null,
-    p.ramTimings ? `(${p.ramTimings})` : null,
-    p.ramChannels,
-    p.ramEcc ? 'ECC' : null,
+    ramGb > 0 ? `${ramGb} GB` : null,
+    p?.ramType || d?.ramType,
+    (p?.ramSpeedMts || d?.ramSpeedMts) ? `${p?.ramSpeedMts || d?.ramSpeedMts} MT/s` : null,
+    p?.ramTimings ? `(${p.ramTimings})` : null,
+    p?.ramChannels || d?.ramChannels,
+    (p?.ramEcc ?? d?.ramEcc) ? 'ECC' : null,
   ]
     .filter(Boolean)
     .join(' ')
+  const detectedDisplays = d?.displays?.map((m) => m.spec).filter(Boolean).join(' + ') || ''
+  const profileDisplays = monitorTopology.value.secondary
+    ? `${monitorTopology.value.primary} + ${monitorTopology.value.secondary}`
+    : monitorTopology.value.primary !== '-'
+      ? monitorTopology.value.primary
+      : ''
+  const driverVal = (p?.driverVersion && p.driverVersion !== '-' ? p.driverVersion : d?.driverVersion) || '-'
+  const osVal = [p?.osVersion || d?.osVersion, p?.powerPlan || d?.powerPlan].filter(Boolean).join(' · ') || '-'
+  const hags = p?.hagsEnabled ?? d?.hagsEnabled ?? false
   return [
-    { key: 'GPU', val: p.gpuName },
-    { key: 'GPU Specs', val: gpuSpec || '—' },
-    { key: 'Native FP8', val: p.gpuFp8Native ? 'Yes (Hardware FP8)' : 'No (Fallback)' },
-    { key: 'Driver / VBIOS', val: `${p.driverVersion} · ${p.vbios ?? '—'}` },
-    { key: 'CPU', val: cpuSpec },
-    { key: 'Chipset / Board', val: boardSpec || '—' },
-    { key: 'System Memory', val: ramSpec },
-    { key: 'Storage', val: p.storageSpec ?? '—' },
-    { key: 'PSU', val: p.psuSpec ?? '—' },
-    { key: 'OS / Power Plan', val: [p.osVersion, p.powerPlan].filter(Boolean).join(' · ') || '—' },
-    { key: 'Cooling', val: p.chassisCooling ?? '—' },
-    { key: 'ReBAR / HAGS', val: `${p.rebarEnabled ? 'Enabled' : 'Off'} / ${p.hagsEnabled ? 'On' : 'Off'}` },
-    {
-      key: 'Displays',
-      val: monitorTopology.value.secondary
-        ? `${monitorTopology.value.primary} + ${monitorTopology.value.secondary}`
-        : monitorTopology.value.primary,
-    },
-    { key: 'Ambient', val: p.ambientTempC != null ? `${p.ambientTempC.toFixed(1)} °C` : 'Unrecorded' },
+    { key: 'GPU', val: (p?.gpuName && p.gpuName !== '-' ? p.gpuName : d?.gpuName) || '-' },
+    { key: 'GPU Specs', val: gpuSpec || '-' },
+    { key: 'Native FP8', val: p?.gpuFp8Native ? 'Yes (Hardware FP8)' : '-' },
+    { key: 'Driver / VBIOS', val: `${driverVal} · ${p?.vbios || '-'}` },
+    { key: 'CPU', val: cpuSpec || '-' },
+    { key: 'Chipset / Board', val: boardSpec || '-' },
+    { key: 'System Memory', val: ramSpec || '-' },
+    { key: 'Storage', val: p?.storageSpec || d?.storageSpec || '-' },
+    { key: 'PSU', val: p?.psuSpec || '-' },
+    { key: 'OS / Power Plan', val: osVal },
+    { key: 'Cooling', val: p?.chassisCooling || '-' },
+    { key: 'ReBAR / HAGS', val: `${p?.rebarEnabled ? 'Enabled' : '-'} / ${hags ? 'On' : '-'}` },
+    { key: 'Displays', val: profileDisplays || detectedDisplays || '-' },
+    { key: 'Ambient', val: p?.ambientTempC != null ? `${p.ambientTempC.toFixed(1)} °C` : '-' },
   ]
 })
 
@@ -201,10 +291,10 @@ async function testEndpoints() {
 async function launchPreset(presetId: string) {
   store.selectedPresetId = presetId
   store.setActiveView('monitor')
-  await store.startRun(store.activeProfileId, presetId, quickDryRun.value)
+  await store.startRun(store.activeProfileId, presetId, false)
   toast.push({
-    title: quickDryRun.value ? 'Dry-run started' : 'Benchmark started',
-    description: `${presetId} running on ${store.activeProfile?.label ?? store.activeProfileId}.`,
+    title: 'Benchmark started',
+    description: `${presetId} running on local machine.`,
     variant: 'info',
   })
 }
@@ -239,6 +329,15 @@ async function handleExport(format: ProfileExportFormat) {
         <p class="gbs-page-subtitle">{{ profileSubtitle }}</p>
       </div>
       <div class="gbs-actions">
+        <AyuButton
+          size="sm"
+          variant="secondary"
+          :loading="store.detectingSystem"
+          @click="refreshHardwareDetection"
+        >
+          <AyuIcon name="refresh" size="sm" />
+          Detect Hardware
+        </AyuButton>
         <AyuButton
           size="sm"
           variant="ghost"
@@ -328,36 +427,13 @@ async function handleExport(format: ProfileExportFormat) {
       </AyuCard>
     </div>
 
-    <!-- Section 2: Quick Benchmark Bar -->
-    <AyuCard variant="panel" padding="md">
-      <div class="gbs-quick-bar">
-        <div class="gbs-quick-bar__select">
-          <AyuSelect
-            v-model="store.selectedPresetId"
-            :options="presetOptions"
-            mode="native"
-            aria-label="Select benchmark preset"
-          />
-        </div>
-        <AyuSwitch v-model="quickDryRun" label="Dry-Run" />
-        <AyuButton
-          variant="primary"
-          :disabled="store.isRunActive || !store.activeProfile"
-          @click="launchPreset(store.selectedPresetId)"
-        >
-          <AyuIcon name="terminal" size="sm" />
-          Run Benchmark
-        </AyuButton>
-      </div>
-    </AyuCard>
-
-    <!-- Section 3: Active Card Performance Scoreboard -->
-    <AyuCard variant="elevated" padding="lg">
+    <!-- Section 2: Active Card Performance Scoreboard (shown only when runs exist) -->
+    <AyuCard v-if="activeCompletedRuns.length > 0" variant="elevated" padding="lg">
       <div class="gbs-card-head">
         <div class="gbs-stack-sm">
           <h2 class="gbs-section-title">Measured Performance</h2>
           <span class="gbs-muted-sm tabular-nums">
-            {{ scoreboardEntries.length }} preset(s) measured · {{ activeCompletedRuns.length }} completed run(s)
+            {{ scoreboardEntries.length }} benchmark(s) measured · {{ activeCompletedRuns.length }} completed run(s)
           </span>
         </div>
         <div v-if="store.activeProfile" class="gbs-actions">
@@ -371,28 +447,28 @@ async function handleExport(format: ProfileExportFormat) {
         <div class="gbs-domain-cell">
           <span class="gbs-eyebrow">LLM Decode</span>
           <strong class="gbs-domain-val tabular-nums">
-            {{ domainSummary.llm.primary != null ? `${domainSummary.llm.primary.toFixed(1)} tok/s` : '—' }}
+            {{ domainSummary.llm.primary != null ? `${domainSummary.llm.primary.toFixed(1)} tok/s` : '-' }}
           </strong>
           <span class="gbs-muted-sm tabular-nums">
-            {{ domainSummary.llm.eff != null ? `${domainSummary.llm.eff.toFixed(2)} tok/s/W` : 'No runs' }}
+            {{ domainSummary.llm.eff != null ? `${domainSummary.llm.eff.toFixed(2)} tok/s/W` : '-' }}
           </span>
         </div>
         <div class="gbs-domain-cell">
           <span class="gbs-eyebrow">Generative</span>
           <strong class="gbs-domain-val tabular-nums">
-            {{ domainSummary.comfy.primary != null ? `${domainSummary.comfy.primary.toFixed(1)} s` : '—' }}
+            {{ domainSummary.comfy.primary != null ? `${domainSummary.comfy.primary.toFixed(1)} s` : '-' }}
           </strong>
           <span class="gbs-muted-sm tabular-nums">
-            {{ domainSummary.comfy.eff != null ? `${domainSummary.comfy.eff.toFixed(2)} img/Wh` : 'No runs' }}
+            {{ domainSummary.comfy.eff != null ? `${domainSummary.comfy.eff.toFixed(2)} img/Wh` : '-' }}
           </span>
         </div>
         <div class="gbs-domain-cell">
           <span class="gbs-eyebrow">Gaming</span>
           <strong class="gbs-domain-val tabular-nums">
-            {{ domainSummary.gaming.primary != null ? `${domainSummary.gaming.primary.toFixed(1)} FPS` : '—' }}
+            {{ domainSummary.gaming.primary != null ? `${domainSummary.gaming.primary.toFixed(1)} FPS` : '-' }}
           </strong>
           <span class="gbs-muted-sm tabular-nums">
-            {{ domainSummary.gaming.eff != null ? `${domainSummary.gaming.eff.toFixed(2)} FPS/W` : 'No runs' }}
+            {{ domainSummary.gaming.eff != null ? `${domainSummary.gaming.eff.toFixed(2)} FPS/W` : '-' }}
           </span>
         </div>
       </div>
@@ -410,14 +486,6 @@ async function handleExport(format: ProfileExportFormat) {
             </AyuButton>
           </template>
         </AyuTable>
-      </div>
-      <div v-else class="gbs-empty-state">
-        <p class="gbs-muted-sm">
-          No benchmarks recorded for <strong>{{ store.activeProfile?.label }}</strong> yet.
-        </p>
-        <AyuButton size="sm" variant="primary" @click="launchPreset(store.selectedPresetId)">
-          Run Selected Preset
-        </AyuButton>
       </div>
     </AyuCard>
 

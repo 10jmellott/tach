@@ -40,7 +40,6 @@ const tabs = computed<TabItem[]>(() => [
   { id: 'cpus', label: 'CPUs', icon: 'code', badge: store.catalog?.cpus.length ?? 0 },
   { id: 'chipsets', label: 'Chipsets', icon: 'layers', badge: store.catalog?.chipsets.length ?? 0 },
   { id: 'memory', label: 'Memory', icon: 'grid', badge: store.catalog?.memoryKits.length ?? 0 },
-  { id: 'platform', label: 'Platform', icon: 'settings' },
 ])
 
 function vendorTone(vendor: string) {
@@ -271,23 +270,6 @@ const filteredMemory = computed(() => {
     }))
 })
 
-const gpuVendorSummary = computed(() => {
-  const counts: Record<string, number> = {}
-  for (const g of store.catalog?.gpus ?? []) counts[g.vendor] = (counts[g.vendor] ?? 0) + 1
-  return Object.entries(counts)
-    .sort()
-    .map(([v, n]) => `${v} ${n}`)
-    .join(' · ')
-})
-
-const cpuVendorSummary = computed(() => {
-  const counts: Record<string, number> = {}
-  for (const c of store.catalog?.cpus ?? []) counts[c.vendor] = (counts[c.vendor] ?? 0) + 1
-  return Object.entries(counts)
-    .sort()
-    .map(([v, n]) => `${v} ${n}`)
-    .join(' · ')
-})
 </script>
 
 <template>
@@ -307,53 +289,6 @@ const cpuVendorSummary = computed(() => {
       </div>
     </div>
 
-    <!-- 4 Catalog Summary KPIs -->
-    <div class="gbs-grid-4">
-      <AyuCard variant="elevated" padding="md">
-        <div class="gbs-kpi-card">
-          <div class="gbs-kpi-label">
-            <span>Seeded GPUs</span>
-            <AyuBadge tone="success" variant="soft" mono>4 VENDORS</AyuBadge>
-          </div>
-          <div class="gbs-kpi-value">{{ store.catalog?.gpus.length ?? 0 }}</div>
-          <div class="gbs-kpi-meta"><span>{{ gpuVendorSummary || 'Loading…' }}</span></div>
-        </div>
-      </AyuCard>
-
-      <AyuCard variant="elevated" padding="md">
-        <div class="gbs-kpi-card">
-          <div class="gbs-kpi-label">
-            <span>Seeded CPUs</span>
-            <AyuBadge tone="info" variant="soft" mono>DESKTOP / WS</AyuBadge>
-          </div>
-          <div class="gbs-kpi-value">{{ store.catalog?.cpus.length ?? 0 }}</div>
-          <div class="gbs-kpi-meta"><span>{{ cpuVendorSummary || 'Loading…' }}</span></div>
-        </div>
-      </AyuCard>
-
-      <AyuCard variant="elevated" padding="md">
-        <div class="gbs-kpi-card">
-          <div class="gbs-kpi-label">
-            <span>Motherboard Chipsets</span>
-            <AyuBadge tone="primary" variant="soft" mono>PCIe 3–5</AyuBadge>
-          </div>
-          <div class="gbs-kpi-value">{{ store.catalog?.chipsets.length ?? 0 }}</div>
-          <div class="gbs-kpi-meta"><span>AM4 · AM5 · LGA1700 · LGA1851 · sTR5</span></div>
-        </div>
-      </AyuCard>
-
-      <AyuCard variant="elevated" padding="md">
-        <div class="gbs-kpi-card">
-          <div class="gbs-kpi-label">
-            <span>Memory Speed Tiers</span>
-            <AyuBadge tone="warning" variant="soft" mono>DDR4–LPDDR5X</AyuBadge>
-          </div>
-          <div class="gbs-kpi-value">{{ store.catalog?.memoryKits.length ?? 0 }}</div>
-          <div class="gbs-kpi-meta"><span>CUDIMM · RDIMM ECC · Unified</span></div>
-        </div>
-      </AyuCard>
-    </div>
-
     <AyuTabs v-model="store.catalogTab" :tabs="tabs" aria-label="Hardware catalog sections">
       <template #builder>
         <ProfileBuilderForm />
@@ -367,7 +302,7 @@ const cpuVendorSummary = computed(() => {
                 <AyuInput v-model="gpuSearch" icon="search" placeholder="Search GPU model, architecture, memory…" />
               </div>
               <div class="gbs-filter-select">
-                <AyuSelect v-model="gpuVendor" :options="gpuVendorOptions" mode="native" />
+                <AyuSelect v-model="gpuVendor" :options="gpuVendorOptions" />
               </div>
               <AyuSwitch v-model="gpuFp8Only" label="Native FP8 Only" />
               <AyuBadge tone="neutral" variant="soft" mono>{{ filteredGpus.length }} SHOWN</AyuBadge>
@@ -405,10 +340,10 @@ const cpuVendorSummary = computed(() => {
                 <AyuInput v-model="cpuSearch" icon="search" placeholder="Search CPU model, architecture, socket…" />
               </div>
               <div class="gbs-filter-select">
-                <AyuSelect v-model="cpuVendor" :options="cpuVendorOptions" mode="native" />
+                <AyuSelect v-model="cpuVendor" :options="cpuVendorOptions" />
               </div>
               <div class="gbs-filter-select">
-                <AyuSelect v-model="cpuSocket" :options="cpuSocketOptions" mode="native" />
+                <AyuSelect v-model="cpuSocket" :options="cpuSocketOptions" />
               </div>
               <AyuBadge tone="neutral" variant="soft" mono>{{ filteredCpus.length }} SHOWN</AyuBadge>
             </div>
@@ -442,10 +377,10 @@ const cpuVendorSummary = computed(() => {
                 <AyuInput v-model="chipsetSearch" icon="search" placeholder="Search chipset name, socket, notes…" />
               </div>
               <div class="gbs-filter-select">
-                <AyuSelect v-model="chipsetVendor" :options="chipsetVendorOptions" mode="native" />
+                <AyuSelect v-model="chipsetVendor" :options="chipsetVendorOptions" />
               </div>
               <div class="gbs-filter-select">
-                <AyuSelect v-model="chipsetSocket" :options="chipsetSocketOptions" mode="native" />
+                <AyuSelect v-model="chipsetSocket" :options="chipsetSocketOptions" />
               </div>
               <AyuBadge tone="neutral" variant="soft" mono>{{ filteredChipsets.length }} SHOWN</AyuBadge>
             </div>
@@ -479,7 +414,7 @@ const cpuVendorSummary = computed(() => {
                 <AyuInput v-model="memSearch" icon="search" placeholder="Search DDR5, CUDIMM, ECC, timings…" />
               </div>
               <div class="gbs-filter-select">
-                <AyuSelect v-model="memType" :options="memTypeOptions" mode="native" />
+                <AyuSelect v-model="memType" :options="memTypeOptions" />
               </div>
               <AyuSwitch v-model="memEccOnly" label="ECC Only" />
               <AyuBadge tone="neutral" variant="soft" mono>{{ filteredMemory.length }} SHOWN</AyuBadge>
@@ -506,81 +441,6 @@ const cpuVendorSummary = computed(() => {
         </div>
       </template>
 
-      <template #platform>
-        <div class="gbs-grid-2">
-          <AyuCard variant="elevated" padding="lg">
-            <h2 class="gbs-section-title">Storage Presets</h2>
-            <div class="gbs-preset-list">
-              <div v-for="o in store.catalog?.platformOptions.storage ?? []" :key="o.id" class="gbs-preset-item">
-                <strong>{{ o.label }}</strong>
-                <span class="gbs-muted-sm">{{ o.spec }}</span>
-              </div>
-            </div>
-          </AyuCard>
-
-          <AyuCard variant="elevated" padding="lg">
-            <h2 class="gbs-section-title">Power Supplies (PSU)</h2>
-            <div class="gbs-preset-list">
-              <div v-for="o in store.catalog?.platformOptions.psus ?? []" :key="o.id" class="gbs-preset-item">
-                <strong>{{ o.label }}</strong>
-                <span class="gbs-muted-sm">{{ o.spec }}</span>
-              </div>
-            </div>
-          </AyuCard>
-
-          <AyuCard variant="elevated" padding="lg">
-            <h2 class="gbs-section-title">Display Topologies</h2>
-            <div class="gbs-preset-list">
-              <div v-for="o in store.catalog?.platformOptions.displays ?? []" :key="o.id" class="gbs-preset-item">
-                <strong>{{ o.label }}</strong>
-                <span class="gbs-muted-sm">{{ o.spec }}</span>
-              </div>
-            </div>
-          </AyuCard>
-
-          <AyuCard variant="elevated" padding="lg">
-            <h2 class="gbs-section-title">OS &amp; Power Plans</h2>
-            <div class="gbs-preset-list">
-              <div v-for="o in store.catalog?.platformOptions.osConfigs ?? []" :key="o.id" class="gbs-preset-item">
-                <strong>{{ o.label }}</strong>
-                <span class="gbs-muted-sm">{{ o.spec }}</span>
-              </div>
-            </div>
-          </AyuCard>
-
-          <AyuCard variant="elevated" padding="lg">
-            <h2 class="gbs-section-title">Chassis &amp; Cooling Options</h2>
-            <div class="gbs-preset-list">
-              <div v-for="o in store.catalog?.platformOptions.coolingOptions ?? []" :key="o.id" class="gbs-preset-item">
-                <strong>{{ o.label }}</strong>
-                <span class="gbs-muted-sm">{{ o.spec }}</span>
-              </div>
-            </div>
-          </AyuCard>
-
-          <AyuCard variant="elevated" padding="lg">
-            <div class="gbs-stack">
-              <h2 class="gbs-section-title">RAM Capacities &amp; Channels</h2>
-              <div class="gbs-actions">
-                <AyuBadge
-                  v-for="cap in store.catalog?.platformOptions.ramCapacitiesGb ?? []"
-                  :key="cap"
-                  tone="primary"
-                  variant="soft"
-                  mono
-                >
-                  {{ cap }} GB
-                </AyuBadge>
-              </div>
-              <div class="gbs-preset-list">
-                <div v-for="ch in store.catalog?.platformOptions.ramChannelConfigs ?? []" :key="ch" class="gbs-preset-item">
-                  <span>{{ ch }}</span>
-                </div>
-              </div>
-            </div>
-          </AyuCard>
-        </div>
-      </template>
     </AyuTabs>
   </section>
 </template>

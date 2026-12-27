@@ -42,19 +42,19 @@ describe('Tach UI & Design System Contracts', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('Tach')
-    expect(wrapper.text()).toContain('Measured Performance')
-    expect(wrapper.text()).toContain('Run Benchmark')
+    expect(wrapper.text()).toContain('Active System Record')
+    expect(wrapper.text()).not.toContain('Measured Performance')
     expect(wrapper.text()).not.toContain('Pre-Swap Execution Checklist')
     expect(document.title).toBe('Overview | Tach')
 
     const navTargets: Array<{ label: string; heading: string; title: string }> = [
-      { label: 'Run', heading: 'Benchmark Runner', title: 'Run | Tach' },
-      { label: 'Suites', heading: 'Benchmark Suites', title: 'Suites | Tach' },
+      { label: 'Run', heading: 'Run Benchmarks', title: 'Run | Tach' },
+      { label: 'Benchmarks', heading: 'Benchmarks', title: 'Benchmarks | Tach' },
       { label: 'Results', heading: 'Results & Run History', title: 'Results | Tach' },
       { label: 'Hardware', heading: 'Hardware Catalog & Profiles', title: 'Hardware | Tach' },
       { label: 'Compare', heading: 'Compare Profiles', title: 'Compare | Tach' },
       { label: 'Settings', heading: 'Settings', title: 'Settings | Tach' },
-      { label: 'Overview', heading: 'Measured Performance', title: 'Overview | Tach' },
+      { label: 'Overview', heading: 'Active System Record', title: 'Overview | Tach' },
     ]
 
     for (const target of navTargets) {
@@ -75,13 +75,6 @@ describe('Tach UI & Design System Contracts', () => {
     await hwBtn!.trigger('click')
     await flushPromises()
 
-    // Check KPI summary cards meet comprehensive catalog floors
-    const kpiValues = wrapper.findAll('.gbs-kpi-value').map((el) => Number(el.text().trim()))
-    expect(kpiValues[0]).toBeGreaterThanOrEqual(65)
-    expect(kpiValues[1]).toBeGreaterThanOrEqual(40)
-    expect(kpiValues[2]).toBeGreaterThanOrEqual(20)
-    expect(kpiValues[3]).toBeGreaterThanOrEqual(25)
-
     // Switch to GPUs tab and filter to Intel (scoped to GPUs tabpanel since AyuTabs uses v-show)
     const gpuTab = wrapper.findAll('[role="tab"]').find((el) => el.text().trim().startsWith('GPUs'))
     expect(gpuTab).toBeTruthy()
@@ -91,9 +84,13 @@ describe('Tach UI & Design System Contracts', () => {
     expect(gpuPanel.exists()).toBe(true)
     expect(gpuPanel.text()).toContain('Arc B580')
 
-    const gpuVendorSelect = gpuPanel.find('select')
-    expect(gpuVendorSelect.exists()).toBe(true)
-    await gpuVendorSelect.setValue('Intel')
+    const gpuVendorTrigger = gpuPanel.find('[role="combobox"]')
+    expect(gpuVendorTrigger.exists()).toBe(true)
+    await gpuVendorTrigger.trigger('click')
+    await flushPromises()
+    const intelOpt = gpuPanel.findAll('[role="option"]').find((el) => el.text().trim() === 'Intel')
+    expect(intelOpt).toBeTruthy()
+    await intelOpt!.trigger('click')
     await flushPromises()
     expect(gpuPanel.text()).toContain('Intel Arc B580')
     expect(gpuPanel.text()).not.toContain('NVIDIA GeForce RTX 5090')
@@ -108,11 +105,23 @@ describe('Tach UI & Design System Contracts', () => {
     expect(builderPanel.exists()).toBe(true)
     expect(builderPanel.text()).toContain('1. Identity & Test Conditions')
 
-    // Select an LGA1851 chipset while default socket is AM5 -> live mismatch warning appears
-    const chipsetSelect = builderPanel.findAll('select').find((s) => s.html().includes('intel-z890'))
-    expect(chipsetSelect).toBeTruthy()
-    await chipsetSelect!.setValue('intel-z890')
-    await flushPromises()
+    // Select an AM5 CPU and an LGA1851 chipset -> live mismatch warning appears
+    const pickCustomOption = async (panel: typeof builderPanel, labelText: string, optionSubstring: string) => {
+      const label = panel.findAll('label').find((l) => l.text().includes(labelText))
+      expect(label).toBeTruthy()
+      const triggerId = label!.attributes('for')
+      const trigger = panel.find(`#${triggerId}`)
+      expect(trigger.exists()).toBe(true)
+      await trigger.trigger('click')
+      await flushPromises()
+      const option = panel.findAll('[role="option"]').find((o) => o.text().includes(optionSubstring))
+      expect(option).toBeTruthy()
+      await option!.trigger('click')
+      await flushPromises()
+    }
+
+    await pickCustomOption(builderPanel, 'Pick CPU from Seeded Catalog', 'Ryzen 7 9800X3D')
+    await pickCustomOption(builderPanel, 'Pick Motherboard Chipset from Catalog', 'Z890')
     expect(builderPanel.text()).toContain('CPU / Chipset Socket Mismatch')
 
     // Save the profile with auto-filled GPU specs and verify Overview shows it with empty-run state
@@ -124,7 +133,7 @@ describe('Tach UI & Design System Contracts', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('Intel')
     expect(wrapper.text()).toContain('Battlemage')
-    expect(wrapper.text()).toContain('No benchmarks recorded')
+    expect(wrapper.text()).not.toContain('Measured Performance')
   })
 
   it('switches tri-mode Ayu appearance across light, mirage, and dark', async () => {
@@ -151,13 +160,12 @@ describe('Tach UI & Design System Contracts', () => {
     const wrapper = mount(App)
     await flushPromises()
 
-    const suiteBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().includes('Suites'))
+    const suiteBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().includes('Benchmarks'))
     await suiteBtn!.trigger('click')
     await flushPromises()
 
-    expect(wrapper.text()).toContain('Gemma 4 12B Unified')
-    expect(wrapper.text()).toContain('LLM-Short-QA')
-    expect(wrapper.text()).toContain('LOCKED')
+    expect(wrapper.text()).toContain('LLM Benchmarks')
+    expect(wrapper.text()).toContain('Configure')
   })
 
   it('renders Compare Parity Matrix, Swap Checklist tab, and ImageDiffSlider', async () => {
@@ -168,7 +176,7 @@ describe('Tach UI & Design System Contracts', () => {
     await compareBtn!.trigger('click')
     await flushPromises()
 
-    expect(wrapper.text()).toContain('Hardware & Platform Parity Matrix')
+    expect(wrapper.text()).toContain('No shared presets between selected profiles')
 
     const checklistTab = wrapper.findAll('[role="tab"]').find((el) => el.text().includes('Swap Checklist'))
     expect(checklistTab).toBeTruthy()
