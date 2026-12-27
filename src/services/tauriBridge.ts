@@ -18,6 +18,7 @@ import type {
   OrchestratorState,
   PresetComparisonRow,
   PreswapStep,
+  RelaunchResult,
   RunDetail,
   RunListItem,
   SuitePreset,
@@ -675,7 +676,7 @@ export const bridge = {
     }
   },
 
-  async requestAdminRelaunch(): Promise<void> {
+  async requestAdminRelaunch(): Promise<RelaunchResult> {
     if (isTauriRuntime()) return invoke('request_admin_relaunch')
     throw new Error('UAC elevation relaunch is only available in the Windows 11 desktop build.')
   },

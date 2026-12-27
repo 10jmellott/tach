@@ -18,6 +18,9 @@ jobs:
   frontend:
     name: Frontend — Typecheck, Test & Build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -32,9 +35,13 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+          registry-url: 'https://npm.pkg.github.com'
+          scope: '@10jmellott'
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Typecheck
         run: pnpm typecheck

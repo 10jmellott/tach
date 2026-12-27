@@ -41,6 +41,7 @@ pub fn detect_system_info() -> DetectedSystemInfo {
 
     let os_version = System::long_os_version().filter(|s| !s.trim().is_empty());
 
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut info = DetectedSystemInfo {
         cpu_vendor,
         cpu_name,
@@ -63,7 +64,7 @@ pub fn detect_system_info() -> DetectedSystemInfo {
 pub fn detect_displays() -> Vec<DetectedDisplay> {
     #[cfg(windows)]
     {
-        return windows_impl::detect_displays_win32();
+        windows_impl::detect_displays_win32()
     }
     #[cfg(not(windows))]
     {

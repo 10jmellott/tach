@@ -28,6 +28,25 @@ impl Orchestrator {
         }
     }
 
+    pub fn is_active_phase(phase: &RunPhase) -> bool {
+        matches!(
+            phase,
+            RunPhase::Preflight
+                | RunPhase::IdleBaseline
+                | RunPhase::WarmupRun
+                | RunPhase::CooldownGate
+                | RunPhase::MeasuredRun
+                | RunPhase::Finalize
+        )
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.state
+            .lock()
+            .map(|s| Self::is_active_phase(&s.phase))
+            .unwrap_or(false)
+    }
+
     pub fn snapshot(&self) -> OrchestratorState {
         self.state.lock().map(|s| s.clone()).unwrap_or_default()
     }
@@ -53,23 +72,18 @@ pub fn start_benchmark_run(
     preset_id: String,
     dry_run: bool,
 ) -> Result<OrchestratorState, String> {
-    let current = orchestrator.snapshot();
-    if matches!(
-        current.phase,
-        RunPhase::Preflight
-            | RunPhase::IdleBaseline
-            | RunPhase::WarmupRun
-            | RunPhase::CooldownGate
-            | RunPhase::MeasuredRun
-            | RunPhase::Finalize
-    ) {
+    if crate::elevation::is_relaunch_in_progress() {
+        return Err(
+            "Cannot start a benchmark run while Tach is relaunching as Administrator.".to_string(),
+        );
+    }
+    if orchestrator.is_active() {
         return Err("A benchmark run is already in progress.".to_string());
     }
 
     let preset = db.get_preset(&preset_id)?;
     let settings = db.get_settings()?;
     let total_iterations = settings.measured_iterations.max(1);
-    orchestrator.abort_flag.store(false, Ordering::SeqCst);
 
     let initial = OrchestratorState {
         phase: RunPhase::Preflight,
@@ -87,7 +101,24 @@ pub fn start_benchmark_run(
         latest_decode_tps: None,
         updated_at_utc: Utc::now().to_rfc3339(),
     };
-    orchestrator.emit_state(&app, initial.clone());
+    {
+        let mut guard = orchestrator
+            .state
+            .lock()
+            .map_err(|_| "Failed to lock orchestrator state.".to_string())?;
+        if crate::elevation::is_relaunch_in_progress() {
+            return Err(
+                "Cannot start a benchmark run while Tach is relaunching as Administrator."
+                    .to_string(),
+            );
+        }
+        if Orchestrator::is_active_phase(&guard.phase) {
+            return Err("A benchmark run is already in progress.".to_string());
+        }
+        orchestrator.abort_flag.store(false, Ordering::SeqCst);
+        *guard = initial.clone();
+    }
+    let _ = app.emit("run:state", initial.clone());
 
     let orch = orchestrator.clone();
     tauri::async_runtime::spawn(async move {

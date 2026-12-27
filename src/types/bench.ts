@@ -276,6 +276,11 @@ export interface ElevationStatus {
   message: string
 }
 
+export interface RelaunchResult {
+  exiting: boolean
+  message: string
+}
+
 export interface EndpointHealth {
   endpointUrl: string
   serviceType: string
