@@ -51,6 +51,12 @@ impl ThermalGuardrail {
     }
 }
 
+impl Default for ThermalGuardrail {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 pub struct TelemetryShared {
     pub history: Mutex<VecDeque<TelemetrySample>>,
     pub active_run_id: Mutex<Option<(String, Instant)>>,
@@ -85,6 +91,12 @@ impl TelemetryShared {
 
     pub fn set_workload_active(&self, active: bool) {
         self.workload_active.store(active, Ordering::Relaxed);
+    }
+}
+
+impl Default for TelemetryShared {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

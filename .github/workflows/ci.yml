@@ -1,0 +1,156 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Frontend — Typecheck, Test & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 12.21.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Run unit tests
+        run: pnpm test
+
+      - name: Build production bundle
+        run: pnpm build
+
+  rust:
+    name: Rust — Clippy, Unit Tests & Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Tauri v2 Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Ensure frontend dist directory exists for Tauri context
+        run: mkdir -p dist
+
+      - name: Run clippy
+        working-directory: src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run Rust unit tests
+        working-directory: src-tauri
+        run: cargo test --lib
+
+      - name: Verify Tauri desktop check
+        working-directory: src-tauri
+        run: cargo check
+
+  catalog-and-hygiene:
+    name: Catalog & Design System Contracts
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Validate hardware catalog, Tauri config, and Ayu Radix token hygiene
+        run: |
+          node - <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          const catalog = JSON.parse(fs.readFileSync('shared/hardware-catalog.json', 'utf8'));
+          const floors = { gpus: 65, cpus: 40, chipsets: 20, memoryKits: 25 };
+          for (const [key, min] of Object.entries(floors)) {
+            const items = catalog[key];
+            if (!Array.isArray(items) || items.length < min) {
+              throw new Error(`Expected ${key} length >= ${min}, got ${items?.length}`);
+            }
+            const ids = new Set(items.map((item) => item.id));
+            if (ids.size !== items.length) {
+              throw new Error(`Duplicate id detected in catalog.${key}`);
+            }
+          }
+          const gpuVendors = new Set(catalog.gpus.map((g) => g.vendor));
+          for (const vendor of ['NVIDIA', 'AMD', 'Intel', 'Apple']) {
+            if (!gpuVendors.has(vendor)) {
+              throw new Error(`Missing GPU vendor in catalog: ${vendor}`);
+            }
+          }
+
+          const tauriConf = JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json', 'utf8'));
+          if (tauriConf.productName !== 'Tach') {
+            throw new Error(`Expected productName 'Tach', got '${tauriConf.productName}'`);
+          }
+
+          const collectFiles = (dir, exts) => {
+            const out = [];
+            for (const entry of fs.readdirSync(dir)) {
+              const full = path.join(dir, entry);
+              const stat = fs.statSync(full);
+              if (stat.isDirectory()) out.push(...collectFiles(full, exts));
+              else if (exts.some((ext) => full.endsWith(ext))) out.push(full);
+            }
+            return out;
+          };
+
+          const hexRegex = /#[0-9a-fA-F]{3,8}\b/g;
+          const cdnRegex = /fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net|unpkg\.com/i;
+          const files = collectFiles('src', ['.vue', '.css']);
+          for (const file of files) {
+            const content = fs.readFileSync(file, 'utf8');
+            const hexes = content.match(hexRegex);
+            if (hexes) throw new Error(`Raw hex literal in ${file}: ${hexes.join(', ')}`);
+            if (cdnRegex.test(content)) throw new Error(`External CDN URL in ${file}`);
+          }
+
+          console.log(
+            `OK: ${catalog.gpus.length} GPUs, ${catalog.cpus.length} CPUs, ${catalog.chipsets.length} chipsets, ${catalog.memoryKits.length} memory kits; ${files.length} UI/style files checked.`
+          );
+          EOF
