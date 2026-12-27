@@ -1,16 +1,24 @@
 use crate::models::{ElevationStatus, RelaunchResult};
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+#[cfg(any(windows, test))]
+use std::io::{BufRead, BufReader, Read};
+use std::io::Write;
+#[cfg(any(windows, test))]
+use std::net::TcpListener;
+use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(any(windows, test))]
+use std::time::Instant;
 
 static RELAUNCHING: AtomicBool = AtomicBool::new(false);
 
 const RELAUNCH_PORT_ARG: &str = "--relaunch-port";
 const RELAUNCH_TOKEN_ARG: &str = "--relaunch-token";
+#[cfg(windows)]
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const HANDSHAKE_IO_TIMEOUT: Duration = Duration::from_secs(2);
+#[cfg(any(windows, test))]
 const HANDSHAKE_MAX_BYTES: usize = 512;
 
 /// Outcome of launching an elevated instance, determining whether the parent should exit.
@@ -66,6 +74,7 @@ impl RelaunchSignalTarget {
     }
 }
 
+#[cfg(any(windows, test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum HandshakeSignal {
     Ready { sid_hex: Option<String> },
@@ -90,6 +99,7 @@ fn format_failed_message(token: &str, error: &str) -> String {
     format!("token={token} status=failed error={clean}\n")
 }
 
+#[cfg(any(windows, test))]
 fn parse_handshake_message(line: &str, expected_token: &str) -> Option<HandshakeSignal> {
     let trimmed = line.trim_end_matches(['\r', '\n']);
     let rest = trimmed.strip_prefix("token=")?;
@@ -115,6 +125,7 @@ fn parse_handshake_message(line: &str, expected_token: &str) -> Option<Handshake
     None
 }
 
+#[cfg(any(windows, test))]
 fn evaluate_handshake(
     parent_sid_hex: Option<&str>,
     is_split_admin: bool,
@@ -160,6 +171,7 @@ pub fn notify_parent_failed(target: &RelaunchSignalTarget, error: &str) {
     send_handshake_message(target.port, &msg);
 }
 
+#[cfg(any(windows, test))]
 fn read_bounded_line(stream: TcpStream) -> Option<String> {
     let _ = stream.set_read_timeout(Some(HANDSHAKE_IO_TIMEOUT));
     let mut reader = BufReader::new(stream);
@@ -172,6 +184,7 @@ fn read_bounded_line(stream: TcpStream) -> Option<String> {
     String::from_utf8(buf).ok()
 }
 
+#[cfg(any(windows, test))]
 fn wait_for_child_handshake(
     listener: &TcpListener,
     expected_token: &str,
