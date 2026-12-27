@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -42,16 +42,18 @@ jobs:
             exit 1
           fi
 
-          git fetch --no-tags --depth=50 origin "$BASE_REF"
-          changed="$(git diff --name-only "origin/${BASE_REF}...HEAD")"
+          git fetch --no-tags origin "$BASE_REF"
+          changed="$(git diff --name-only --diff-filter=d "origin/${BASE_REF}...HEAD")"
 
-          if printf '%s\n' "$changed" | grep -Eq '^(node_modules/|dist/|src-tauri/target/)|\.(db|db-wal|db-shm)$'; then
+          artifact_pattern='^(node_modules/|dist/|src-tauri/target/)|\.db[^/]*$'
+          disallowed="$(grep -E "$artifact_pattern" <<< "$changed" || true)"
+          if [ -n "$disallowed" ]; then
             echo "::error::Disallowed build or database artifacts detected in PR diff:"
-            printf '%s\n' "$changed" | grep -E '^(node_modules/|dist/|src-tauri/target/)|\.(db|db-wal|db-shm)$'
+            printf '%s\n' "$disallowed"
             exit 1
           fi
 
-          if printf '%s\n' "$changed" | grep -qx 'package.json' && ! printf '%s\n' "$changed" | grep -qx 'pnpm-lock.yaml'; then
+          if grep -qx 'package.json' <<< "$changed" && ! grep -qx 'pnpm-lock.yaml' <<< "$changed"; then
             echo "::warning::package.json changed without updating pnpm-lock.yaml."
           fi
 
@@ -66,7 +68,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
