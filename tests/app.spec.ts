@@ -29,6 +29,8 @@ describe('Tach UI & Design System Contracts', () => {
     setActiveView('dashboard')
     useBenchStore().catalogTab = 'builder'
     useBenchStore().uacModalOpen = false
+    useBenchStore().settingsDirty = false
+    useBenchStore().registerSettingsSaveHandler(null)
   })
 
   afterEach(() => {
@@ -258,5 +260,47 @@ describe('Tach UI & Design System Contracts', () => {
     btn!.click()
     await flushPromises()
     expect(spy).toHaveBeenCalledTimes(3)
+  })
+
+  it('warns on unsaved settings before relaunch and aborts relaunch if save fails', async () => {
+    const relaunchSpy = vi
+      .spyOn(bridge, 'requestAdminRelaunch')
+      .mockResolvedValue({ exiting: true, message: 'Closing this window…' })
+
+    const saveHandler = vi
+      .fn<() => Promise<boolean>>()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true)
+
+    mount(App, { attachTo: document.body })
+    await flushPromises()
+
+    const store = useBenchStore()
+    store.settingsDirty = true
+    store.registerSettingsSaveHandler(saveHandler)
+    store.uacModalOpen = true
+    await flushPromises()
+
+    expect(document.body.textContent).toContain('Unsaved Settings Changes')
+    const saveAndRelaunch = () =>
+      Array.from(document.body.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('Save & Relaunch')
+      )
+
+    const btn = saveAndRelaunch()
+    expect(btn, 'Missing Save & Relaunch button').toBeTruthy()
+
+    // Save fails -> relaunch is NOT called and button remains usable
+    btn!.click()
+    await flushPromises()
+    expect(saveHandler).toHaveBeenCalledTimes(1)
+    expect(relaunchSpy).not.toHaveBeenCalled()
+    expect(btn!.disabled).toBe(false)
+
+    // Save succeeds -> relaunch IS called
+    btn!.click()
+    await flushPromises()
+    expect(saveHandler).toHaveBeenCalledTimes(2)
+    expect(relaunchSpy).toHaveBeenCalledTimes(1)
   })
 })

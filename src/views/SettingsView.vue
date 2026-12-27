@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   AYU_ACCENTS,
   AYU_APPEARANCES,
@@ -39,6 +39,36 @@ const cooldownStr = ref(String(store.settings.cooldownTargetC))
 const iterStr = ref(String(store.settings.measuredIterations))
 const saving = ref(false)
 
+const currentDraftSettings = computed<AppSettings>(() => ({
+  ...draft.value,
+  pollingIntervalMs: Number(pollingStr.value) || 500,
+  thermalCoreLimitC: Number(coreLimitStr.value) || 95,
+  thermalHotspotLimitC: Number(hotspotLimitStr.value) || 110,
+  cooldownTargetC: Number(cooldownStr.value) || 45,
+  measuredIterations: Math.max(1, Number(iterStr.value) || 3),
+}))
+
+const isDirty = computed(
+  () => JSON.stringify(currentDraftSettings.value) !== JSON.stringify(store.settings)
+)
+
+watch(
+  isDirty,
+  (dirty) => {
+    store.settingsDirty = dirty
+  },
+  { immediate: true }
+)
+
+onMounted(() => {
+  store.registerSettingsSaveHandler(save)
+})
+
+onBeforeUnmount(() => {
+  store.settingsDirty = false
+  store.registerSettingsSaveHandler(null)
+})
+
 watch(
   () => store.settings,
   (next) => {
@@ -75,28 +105,23 @@ const diagItems = computed<DataListItem[]>(() => [
   { label: 'Runs / Telemetry Rows', value: `${store.dbDiagnostics?.runsCount ?? 0} / ${store.dbDiagnostics?.telemetryCount ?? 0}`, mono: true },
 ])
 
-async function save() {
+async function save(): Promise<boolean> {
   saving.value = true
   try {
-    await store.saveSettings({
-      ...draft.value,
-      pollingIntervalMs: Number(pollingStr.value) || 500,
-      thermalCoreLimitC: Number(coreLimitStr.value) || 95,
-      thermalHotspotLimitC: Number(hotspotLimitStr.value) || 110,
-      cooldownTargetC: Number(cooldownStr.value) || 45,
-      measuredIterations: Math.max(1, Number(iterStr.value) || 3),
-    })
+    await store.saveSettings(currentDraftSettings.value)
     toast.push({
       title: 'Settings saved',
       description: 'Updated telemetry polling, guardrails, and local endpoint defaults.',
       variant: 'success',
     })
+    return true
   } catch (err) {
     toast.push({
       title: 'Validation error',
       description: err instanceof Error ? err.message : String(err),
       variant: 'error',
     })
+    return false
   } finally {
     saving.value = false
   }

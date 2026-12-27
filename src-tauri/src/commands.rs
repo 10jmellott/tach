@@ -30,29 +30,34 @@ pub fn get_elevation_status() -> ElevationStatus {
 }
 
 #[tauri::command]
-pub fn request_admin_relaunch(
+pub async fn request_admin_relaunch(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<RelaunchResult, String> {
     let orchestrator = state.orchestrator.clone();
-    relaunch_and_exit_with(
-        relaunch_guard(),
-        move || {
-            if orchestrator.is_active() {
-                Err("A benchmark run is currently in progress. Wait for it to finish or abort it before relaunching as Administrator.".to_string())
-            } else {
-                Ok(())
-            }
-        },
-        relaunch_as_admin,
-        move || {
-            let handle = app.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(150));
-                handle.exit(0);
-            });
-        },
-    )
+    let app_for_exit = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        relaunch_and_exit_with(
+            relaunch_guard(),
+            move || {
+                if orchestrator.is_active() {
+                    Err("A benchmark run is currently in progress. Wait for it to finish or abort it before relaunching as Administrator.".to_string())
+                } else {
+                    Ok(())
+                }
+            },
+            relaunch_as_admin,
+            move || {
+                let handle = app_for_exit.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                    handle.exit(0);
+                });
+            },
+        )
+    })
+    .await
+    .map_err(|e| format!("Failed to coordinate Administrator relaunch: {e}"))?
 }
 
 #[tauri::command]

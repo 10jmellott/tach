@@ -31,10 +31,21 @@ pub fn run() {
             let db_path = data_dir.join("benchmark_studio.db");
             let artifacts_dir = data_dir.join("artifacts");
 
-            let db = Arc::new(
-                Database::open(db_path, artifacts_dir)
-                    .expect("failed to initialize Tach SQLite database"),
-            );
+            let relaunch_target = elevation::RelaunchSignalTarget::from_args(std::env::args_os());
+            let db = match Database::open(db_path, artifacts_dir) {
+                Ok(db) => {
+                    if let Some(target) = relaunch_target.as_ref() {
+                        elevation::notify_parent_ready(target);
+                    }
+                    Arc::new(db)
+                }
+                Err(err) => {
+                    if let Some(target) = relaunch_target.as_ref() {
+                        elevation::notify_parent_failed(target, &err);
+                    }
+                    panic!("failed to initialize Tach SQLite database: {err}");
+                }
+            };
             let abort_flag = Arc::new(AtomicBool::new(false));
             let telemetry = Arc::new(TelemetryShared::new());
             let orchestrator = Arc::new(Orchestrator::new(abort_flag.clone()));

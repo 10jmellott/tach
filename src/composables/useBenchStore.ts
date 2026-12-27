@@ -64,6 +64,8 @@ const preswapSteps = ref<PreswapStep[]>([])
 const dbDiagnostics = ref<DbDiagnostics | null>(null)
 const elevationStatus = ref<ElevationStatus | null>(null)
 const uacModalOpen = ref(false)
+const settingsDirty = ref(false)
+const pendingSettingsSave = ref<(() => Promise<boolean>) | null>(null)
 
 const settings = ref<AppSettings>({
   pollingIntervalMs: 500,
@@ -143,6 +145,14 @@ const store = reactive({
   dbDiagnostics,
   elevationStatus,
   uacModalOpen,
+  settingsDirty,
+  registerSettingsSaveHandler: (fn: (() => Promise<boolean>) | null) => {
+    pendingSettingsSave.value = fn
+  },
+  savePendingSettings: async (): Promise<boolean> => {
+    if (!pendingSettingsSave.value) return true
+    return pendingSettingsSave.value()
+  },
   settings,
   orchestratorState,
   isRunActive: computed(() =>
