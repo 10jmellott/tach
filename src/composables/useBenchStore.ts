@@ -108,6 +108,9 @@ const orchestratorState = ref<OrchestratorState>({
 const tokenOutputBuffer = ref<string>('')
 const thermalAlert = ref<ThermalAlertEvent | null>(null)
 const selectedPresetId = ref<string>('LLM-Code-Gen')
+const runQueue = ref<string[]>([])
+let activeQueueProfileId = ''
+let activeQueueDryRun = false
 
 let listenersBound = false
 
@@ -169,6 +172,7 @@ const store = reactive({
   tokenOutputBuffer,
   thermalAlert,
   selectedPresetId,
+  runQueue,
   init: async () => {
     if (initialized.value) return
     initialized.value = true
@@ -355,10 +359,21 @@ const store = reactive({
         })
         await bridge.onRunState(async (nextState) => {
           orchestratorState.value = nextState
-          if (nextState.phase === 'complete' || nextState.phase === 'aborted' || nextState.phase === 'failed') {
+          if (nextState.phase === 'complete' || nextState.phase === 'aborted' || nextState.phase === 'failed' || nextState.phase === 'failed_oom') {
             await store.refreshRunsAndCompare()
-            if (nextState.phase === 'complete') {
-              setActiveView('history')
+            if (nextState.phase === 'complete' && runQueue.value.length > 0) {
+              const nextPresetId = runQueue.value.shift()!
+              try {
+                await store.startRun(activeQueueProfileId || store.activeProfileId, nextPresetId, activeQueueDryRun)
+              } catch {
+                runQueue.value = []
+                setActiveView('history')
+              }
+            } else {
+              runQueue.value = []
+              if (nextState.phase === 'complete') {
+                setActiveView('history')
+              }
             }
           }
         })
@@ -468,7 +483,23 @@ const store = reactive({
     orchestratorState.value = next
     return next
   },
+  startRunQueue: async (profileId: string, presetIds: string[], dryRun: boolean) => {
+    if (!presetIds.length) {
+      throw new Error('Select at least one benchmark to run.')
+    }
+    const [first, ...rest] = presetIds
+    activeQueueProfileId = profileId
+    activeQueueDryRun = dryRun
+    runQueue.value = rest
+    try {
+      return await store.startRun(profileId, first!, dryRun)
+    } catch (err) {
+      runQueue.value = []
+      throw err
+    }
+  },
   abortRun: async () => {
+    runQueue.value = []
     const next = await bridge.abortRun()
     orchestratorState.value = next
     return next

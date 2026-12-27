@@ -810,7 +810,13 @@ export const bridge = {
     if (isTauriRuntime()) return invoke('delete_run', { runId })
     const idx = simRuns.findIndex((r) => r.id === runId)
     if (idx === -1) throw new Error(`Run '${runId}' not found.`)
+    const presetId = simRuns[idx]!.presetId
     simRuns.splice(idx, 1)
+    const hasRemaining = simRuns.some((r) => r.presetId === presetId && !r.isWarmup && r.status === 'completed')
+    if (!hasRemaining) {
+      const preset = simPresets.find((p) => p.id === presetId)
+      if (preset) preset.isLocked = false
+    }
   },
 
   async getRunDetail(runId: string): Promise<RunDetail> {

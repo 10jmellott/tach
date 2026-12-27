@@ -483,6 +483,21 @@ impl Database {
         )
         .map_err(|e| e.to_string())?;
 
+        // Reconcile stale preset locks if all completed baseline runs were previously deleted.
+        conn.execute(
+            "UPDATE suite_presets
+             SET is_locked = 0
+             WHERE is_locked = 1
+               AND NOT EXISTS (
+                 SELECT 1 FROM benchmark_runs
+                 WHERE preset_id = suite_presets.id
+                   AND status = 'completed'
+                   AND is_warmup = 0
+               )",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+
         let preset_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM suite_presets", [], |r| r.get(0))
             .map_err(|e| e.to_string())?;
@@ -1349,6 +1364,18 @@ impl Database {
         let mut conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
 
+        let preset_id: Option<String> = tx
+            .query_row(
+                "SELECT preset_id FROM benchmark_runs WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let Some(preset_id) = preset_id else {
+            return Err(format!("Run '{id}' not found."));
+        };
+
         tx.execute("DELETE FROM llm_samples WHERE run_id = ?1", params![id])
             .map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM comfyui_samples WHERE run_id = ?1", params![id])
@@ -1357,11 +1384,22 @@ impl Database {
             .map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM telemetry_samples WHERE run_id = ?1", params![id])
             .map_err(|e| e.to_string())?;
-        let deleted = tx
-            .execute("DELETE FROM benchmark_runs WHERE id = ?1", params![id])
+        tx.execute("DELETE FROM benchmark_runs WHERE id = ?1", params![id])
             .map_err(|e| e.to_string())?;
-        if deleted == 0 {
-            return Err(format!("Run '{id}' not found."));
+
+        let remaining_completed: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM benchmark_runs WHERE preset_id = ?1 AND status = 'completed' AND is_warmup = 0",
+                params![preset_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if remaining_completed == 0 {
+            tx.execute(
+                "UPDATE suite_presets SET is_locked = 0 WHERE id = ?1",
+                params![preset_id],
+            )
+            .map_err(|e| e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())?;
         drop(conn);
@@ -2575,6 +2613,28 @@ mod tests {
         let preset = db.get_preset("LLM-Short-QA").unwrap();
         assert!(preset.is_locked);
         assert!(db.update_preset_config("LLM-Short-QA", "{}").is_err());
+
+        // Deleting the last completed run must unlock the preset so it can be edited or removed.
+        db.delete_run("run-lock-test").unwrap();
+        let unlocked = db.get_preset("LLM-Short-QA").unwrap();
+        assert!(!unlocked.is_locked);
+        assert!(db.delete_preset("LLM-Short-QA").is_ok());
+    }
+
+    #[test]
+    fn reconciles_stale_preset_locks_on_startup() {
+        let db = Database::open_in_memory().unwrap();
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute(
+                "UPDATE suite_presets SET is_locked = 1 WHERE id = 'LLM-Short-QA'",
+                [],
+            )
+            .unwrap();
+        }
+        assert!(db.get_preset("LLM-Short-QA").unwrap().is_locked);
+        db.seed_defaults().unwrap();
+        assert!(!db.get_preset("LLM-Short-QA").unwrap().is_locked);
     }
 
     #[test]

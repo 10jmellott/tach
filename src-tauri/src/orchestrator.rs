@@ -11,7 +11,7 @@ use chrono::Utc;
 use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
 
@@ -177,8 +177,21 @@ pub fn start_benchmark_run(
             return;
         }
 
-        let cfg: serde_json::Value =
-            serde_json::from_str(&preset.config_json).unwrap_or_else(|_| serde_json::json!({}));
+    let cfg: serde_json::Value =
+        serde_json::from_str(&preset.config_json).unwrap_or_else(|_| serde_json::json!({}));
+
+    let backend_tag = db
+        .get_profile(&profile_id)
+        .ok()
+        .map(|p| match p.gpu_vendor.to_ascii_uppercase().as_str() {
+            v if v.contains("NVIDIA") => "CUDA",
+            v if v.contains("AMD") => "ROCm",
+            v if v.contains("INTEL") => "oneAPI",
+            v if v.contains("APPLE") => "Metal",
+            _ => "Vulkan",
+        })
+        .unwrap_or("Vulkan")
+        .to_string();
 
         for iter in 1..=total_iterations {
             // 4. COOLDOWN_GATE
@@ -236,6 +249,7 @@ pub fn start_benchmark_run(
                         } else {
                             settings.openai_endpoint.clone()
                         };
+                        let max_tokens = cfg.get("maxTokens").and_then(|v| v.as_i64()).unwrap_or(256);
                         let req = LlmRunRequest {
                             endpoint_url: ep_url,
                             endpoint_type: ep_type,
@@ -250,30 +264,66 @@ pub fn start_benchmark_run(
                                 .and_then(|v| v.as_str())
                                 .unwrap_or("UD-Q4_K_XL")
                                 .to_string(),
-                            backend_tag: if profile_id.contains("4080") {
-                                "CUDA".to_string()
-                            } else {
-                                "ROCm".to_string()
-                            },
+                            backend_tag: backend_tag.clone(),
                             prompt: cfg
                                 .get("prompt")
                                 .and_then(|v| v.as_str())
                                 .unwrap_or("Benchmark prompt")
                                 .to_string(),
                             num_ctx: cfg.get("numCtx").and_then(|v| v.as_i64()).unwrap_or(4096),
-                            max_tokens: cfg.get("maxTokens").and_then(|v| v.as_i64()).unwrap_or(256),
+                            max_tokens,
                             temperature: 0.0,
                             seed: 42,
                         };
+                        st.current_step = 0;
+                        st.total_steps = max_tokens.max(1) as u32;
+                        st.updated_at_utc = Utc::now().to_rfc3339();
+                        orch.emit_state(&app, st.clone());
+
                         let app_tok = app.clone();
+                        let orch_live = orch.clone();
+                        let live_state_base = st.clone();
+                        let req_started = Instant::now();
+                        let mut first_tok_at: Option<Instant> = None;
+                        let mut last_emit_at: Option<Instant> = None;
+                        let mut streamed_tokens: u32 = 0;
                         match run_llm_iteration(&run_id, &req, &orch.abort_flag, move |tok| {
                             let _ = app_tok.emit("run:token", tok.to_string());
+                            let now = Instant::now();
+                            streamed_tokens += 1;
+                            let is_first = first_tok_at.is_none() && !tok.trim().is_empty();
+                            if is_first {
+                                first_tok_at = Some(now);
+                            }
+                            let should_emit = is_first
+                                || last_emit_at
+                                    .map(|prev| now.duration_since(prev) >= Duration::from_millis(100))
+                                    .unwrap_or(true);
+                            if should_emit {
+                                last_emit_at = Some(now);
+                                let mut next = live_state_base.clone();
+                                next.current_step = streamed_tokens;
+                                next.total_steps = max_tokens.max(1) as u32;
+                                if let Some(ft) = first_tok_at {
+                                    next.latest_ttft_ms = Some(ft.duration_since(req_started).as_secs_f64() * 1000.0);
+                                    let decode_s = now.duration_since(ft).as_secs_f64();
+                                    if decode_s > 0.005 {
+                                        next.latest_decode_tps = Some((streamed_tokens.saturating_sub(1) as f64) / decode_s);
+                                    }
+                                }
+                                next.updated_at_utc = Utc::now().to_rfc3339();
+                                orch_live.emit_state(&app_tok, next);
+                            }
                         })
                         .await
                         {
                             Ok(res) => {
+                                st.current_step = res.sample.output_tokens.max(0) as u32;
+                                st.total_steps = max_tokens.max(1) as u32;
                                 st.latest_ttft_ms = Some(res.sample.ttft_ms);
                                 st.latest_decode_tps = Some(res.sample.decode_tps);
+                                st.updated_at_utc = Utc::now().to_rfc3339();
+                                orch.emit_state(&app, st.clone());
                                 let _ = db.insert_llm_sample(&res.sample);
                                 if res.oom_detected {
                                     Err("FAILED_OOM".to_string())

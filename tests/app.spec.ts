@@ -500,9 +500,28 @@ describe('Tach UI & Design System Contracts', () => {
     await flushPromises()
     expect(wrapper.findAll('tr').find((tr) => tr.text().includes('Custom Test LLM'))).toBeUndefined()
 
-    // Open modal for locked benchmark with runs -> shows Archive, NOT Remove
+    // Open modal for locked benchmark with runs -> shows Archive and Duplicate, NOT Remove
     const shortQaRow = wrapper.findAll('tr').find((tr) => tr.text().includes('Short QA'))
     expect(shortQaRow).toBeTruthy()
+    await shortQaRow!.trigger('click')
+    await flushPromises()
+    const duplicateModalBtn = Array.from(document.body.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Duplicate'
+    )
+    expect(duplicateModalBtn).toBeTruthy()
+    duplicateModalBtn!.click()
+    await flushPromises()
+    expect(wrapper.findAll('tr').find((tr) => tr.text().includes('Short QA — Baseline Latency (Copy)'))).toBeTruthy()
+    // Duplicated copy opens unlocked, showing Remove instead of Archive
+    const copyRemoveBtn = Array.from(document.body.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Remove'
+    )
+    expect(copyRemoveBtn).toBeTruthy()
+    copyRemoveBtn!.click()
+    await flushPromises()
+    expect(wrapper.findAll('tr').find((tr) => tr.text().includes('(Copy)'))).toBeUndefined()
+
+    // Re-open locked benchmark -> Archive it
     await shortQaRow!.trigger('click')
     await flushPromises()
     const archiveModalBtn = Array.from(document.body.querySelectorAll('button')).find(
@@ -605,5 +624,207 @@ describe('Tach UI & Design System Contracts', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('queues multiple selected LLM benchmarks, shows live output and step progress, navigates to Results, and opens Run Detail drawer', async () => {
+    const store = useBenchStore()
+    const startedIds: string[] = []
+    const recordedRuns: Array<{
+      id: string
+      profileId: string
+      profileLabel: string
+      presetId: string
+      presetName: string
+      moduleType: 'llm'
+      status: 'completed'
+      isWarmup: boolean
+      iterationIndex: number
+      startedAtUtc: string
+      endedAtUtc: string
+      primaryMetricLabel: string
+      primaryMetricValue: number
+      efficiencyLabel: string
+      efficiencyValue: number
+      cvPct: number | null
+      errorMessage: string | null
+    }> = []
+
+    const sha256 = 'c000129d5ff7782ce77081f59e079c8ad8ba03a3ad1cab1114c504b5f233e923'
+    vi.spyOn(bridge, 'listRuns').mockImplementation(async () => [...recordedRuns])
+    vi.spyOn(bridge, 'getRunDetail').mockImplementation(async (id) => ({
+      run: {
+        id,
+        profileId: store.activeProfileId,
+        presetId: 'LLM-Short-QA',
+        status: 'completed',
+        isWarmup: false,
+        iterationIndex: 1,
+        startedAtUtc: '2026-12-27T21:02:00.000Z',
+        endedAtUtc: '2026-12-27T21:02:01.000Z',
+        idlePowerW: 34,
+        idleTempC: 41.2,
+        errorMessage: null,
+      },
+      profile: store.activeProfile!,
+      preset: store.presets.find((p) => p.id === 'LLM-Short-QA')!,
+      llmSamples: [{
+        id: 1,
+        runId: id,
+        endpointType: 'ollama',
+        modelName: 'eriktonon/qwen3.8-uncensored:9b',
+        quantLabel: 'Q4_K_M',
+        backendTag: 'CUDA',
+        promptTokens: 160,
+        outputTokens: 64,
+        ttftMs: 51.1,
+        tpotMeanMs: 11.79,
+        tpotP95Ms: 13.5,
+        prefillTps: 4117.66,
+        decodeTps: 84.82,
+        coldLoadMs: 3.1,
+        totalMs: 804.6,
+        peakVramMb: 6100,
+        ramSpilloverFlag: false,
+        outputSha256: sha256,
+      }],
+      comfyuiSamples: [],
+      gamingCaptures: [],
+      telemetrySamples: [],
+    }))
+
+    vi.spyOn(bridge, 'startRun').mockImplementation(async (profileId, presetId, dryRun) => {
+      expect(dryRun).toBe(false)
+      startedIds.push(presetId)
+      return {
+        phase: 'measured_run',
+        runId: `run-${presetId}`,
+        profileId,
+        presetId,
+        iteration: 1,
+        totalIterations: 1,
+        progressPct: 60,
+        message: `Measured iteration 1/1 — ${presetId}…`,
+        dryRun,
+        currentStep: 12,
+        totalSteps: 64,
+        latestTtftMs: 51.1,
+        latestDecodeTps: 84.8,
+        updatedAtUtc: new Date().toISOString(),
+      }
+    })
+
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+
+    if (!store.activeProfile) {
+      await store.createProfile({
+        label: 'Local GPU',
+        gpuVendor: 'NVIDIA',
+        gpuName: 'Test GPU',
+        vramMb: 16384,
+        driverVersion: '570.00',
+        vbios: null,
+        cpuName: 'Test CPU',
+        ramGb: 32,
+        rebarEnabled: true,
+        hagsEnabled: true,
+        monitorConfigJson: '{}',
+        ambientTempC: 22,
+        notes: null,
+        gpuCatalogId: null,
+        gpuArchitecture: null,
+        gpuMemoryType: null,
+        gpuMemoryBusBit: null,
+        gpuMemoryBandwidthGbps: null,
+        gpuPcieInterface: null,
+        gpuTdpW: null,
+        gpuFp8Native: false,
+        cpuCatalogId: null,
+        cpuVendor: null,
+        cpuArchitecture: null,
+        cpuSocket: null,
+        cpuCores: null,
+        cpuThreads: null,
+        chipsetId: null,
+        chipsetName: null,
+        motherboardModel: null,
+        biosVersion: null,
+        ramCatalogId: null,
+        ramType: null,
+        ramSpeedMts: null,
+        ramTimings: null,
+        ramChannels: null,
+        ramEcc: false,
+        storageSpec: null,
+        psuSpec: null,
+        osVersion: null,
+        powerPlan: null,
+        chassisCooling: null,
+      })
+      await flushPromises()
+    }
+
+    // Start queue of 2 benchmarks directly (as RunMonitorView's Start Run does with multi-select)
+    store.selectedPresetId = 'LLM-Short-QA'
+    const runNavBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().trim().startsWith('Run'))
+    await runNavBtn!.trigger('click')
+    await flushPromises()
+
+    await store.startRunQueue(store.activeProfileId, ['LLM-Short-QA', 'LLM-Code-Gen'], false)
+    store.tokenOutputBuffer = '- **Memory Bandwidth Bottleneck**: During decoding, the model reads weights from VRAM.'
+    await flushPromises()
+
+    // Active run view shows live step count, live metrics, and live output text
+    expect(startedIds).toEqual(['LLM-Short-QA'])
+    expect(store.runQueue).toEqual(['LLM-Code-Gen'])
+    expect(wrapper.text()).toContain('Live Output')
+    expect(wrapper.text()).toContain('Step 12/64')
+    expect(wrapper.text()).toContain('84.8 tok/s')
+    expect(wrapper.text()).toContain('TTFT 51.1 ms')
+    expect(wrapper.find('.gbs-stream-box').text()).toContain('Memory Bandwidth Bottleneck')
+
+    // Populate completed run and verify Results view + Detail drawer
+    recordedRuns.push({
+      id: 'run-LLM-Short-QA',
+      profileId: store.activeProfileId,
+      profileLabel: store.activeProfile!.label,
+      presetId: 'LLM-Short-QA',
+      presetName: 'Short QA — Baseline Latency',
+      moduleType: 'llm',
+      status: 'completed',
+      isWarmup: false,
+      iterationIndex: 1,
+      startedAtUtc: '2026-12-27T21:02:00.000Z',
+      endedAtUtc: '2026-12-27T21:02:01.000Z',
+      primaryMetricLabel: 'tok/s',
+      primaryMetricValue: 84.82,
+      efficiencyLabel: 'tok/s/W',
+      efficiencyValue: 0.42,
+      cvPct: null,
+      errorMessage: null,
+    })
+    store.orchestratorState = {
+      ...store.orchestratorState,
+      phase: 'complete',
+      progressPct: 100,
+    }
+    store.runQueue = []
+    await store.refreshRunsAndCompare()
+    store.setActiveView('history')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Results & Run History')
+    expect(wrapper.text()).toContain('84.82 tok/s')
+
+    const resultRow = wrapper.findAll('tr').find((tr) => tr.text().includes('LLM-Short-QA'))
+    expect(resultRow).toBeTruthy()
+    await resultRow!.trigger('click')
+    await flushPromises()
+
+    const bodyText = document.body.textContent ?? ''
+    expect(bodyText).toContain('LLM-Short-QA — Run Detail')
+    expect(bodyText).toContain('CUDA · Q4_K_M')
+    expect(bodyText).toContain('51.1 ms / 13.5 ms')
+    expect(bodyText).toContain('c000129d5ff7782c')
   })
 })

@@ -243,12 +243,12 @@ async function handleStart() {
 
   store.selectedPresetId = firstId
   try {
-    await store.startRun(store.activeProfileId, firstId, false)
+    await store.startRunQueue(store.activeProfileId, selectedIds.value, false)
     toast.push({
       title: 'Benchmark started',
       description:
         selectedIds.value.length > 1
-          ? `Running ${firstId} (${selectedIds.value.length} selected, ${desiredIterations} iterations).`
+          ? `Running ${firstId} (${selectedIds.value.length} queued, ${desiredIterations} iterations each).`
           : `Running ${firstId} (${desiredIterations} iterations).`,
       variant: 'info',
     })

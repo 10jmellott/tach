@@ -34,6 +34,7 @@ pub async fn check_llm_endpoint(base_url: &str, endpoint_type: &str) -> Endpoint
     };
 
     let client = match reqwest::Client::builder()
+        .no_proxy()
         .timeout(Duration::from_secs(5))
         .build()
     {
@@ -125,6 +126,7 @@ where
     let base = endpoint_url.trim_end_matches('/');
     let url = format!("{base}/api/pull");
     let client = reqwest::Client::builder()
+        .no_proxy()
         .connect_timeout(Duration::from_secs(10))
         .read_timeout(Duration::from_secs(600))
         .build()
@@ -201,6 +203,7 @@ where
     validate_local_endpoint(&req.endpoint_url)?;
 
     let client = reqwest::Client::builder()
+        .no_proxy()
         .read_timeout(Duration::from_secs(300))
         .connect_timeout(Duration::from_secs(10))
         .build()
@@ -306,25 +309,30 @@ where
                         interrupted = true;
                         break;
                     }
-                    if let Some(tok) = val
+                    let msg_tok = val
                         .get("message")
                         .and_then(|m| m.get("content"))
                         .and_then(|v| v.as_str())
-                        .or_else(|| val.get("response").and_then(|v| v.as_str()))
-                    {
-                        if !tok.is_empty() {
-                            let now = Instant::now();
-                            if first_token_at.is_none() && !tok.trim().is_empty() {
-                                first_token_at = Some(now);
-                            } else if let Some(prev) = last_token_at {
-                                itl_samples.push(now.duration_since(prev).as_secs_f64() * 1000.0);
-                            }
-                            last_token_at = Some(now);
-                            chunk_tokens += 1;
-                            full_output.push_str(tok);
-                            hasher.update(tok.as_bytes());
-                            on_token(tok);
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| {
+                            val.get("message")
+                                .and_then(|m| m.get("thinking"))
+                                .and_then(|v| v.as_str())
+                                .filter(|s| !s.is_empty())
+                        })
+                        .or_else(|| val.get("response").and_then(|v| v.as_str()).filter(|s| !s.is_empty()));
+                    if let Some(tok) = msg_tok {
+                        let now = Instant::now();
+                        if first_token_at.is_none() && !tok.trim().is_empty() {
+                            first_token_at = Some(now);
+                        } else if let Some(prev) = last_token_at {
+                            itl_samples.push(now.duration_since(prev).as_secs_f64() * 1000.0);
                         }
+                        last_token_at = Some(now);
+                        chunk_tokens += 1;
+                        full_output.push_str(tok);
+                        hasher.update(tok.as_bytes());
+                        on_token(tok);
                     }
                     if val.get("done").and_then(|v| v.as_bool()).unwrap_or(false) {
                         done_seen = true;
@@ -539,5 +547,42 @@ mod tests {
         assert!((res.sample.prefill_tps - 120.0).abs() < 1e-3);
         assert!((res.sample.decode_tps - 40.0).abs() < 1e-3);
         assert!((res.sample.cold_load_ms.unwrap() - 20.0).abs() < 1e-3);
+    }
+
+    #[tokio::test]
+    async fn parses_ollama_thinking_tokens_before_content() {
+        let ndjson = concat!(
+            "{\"message\":{\"thinking\":\"Let me think. \",\"content\":\"\"},\"done\":false}\n",
+            "{\"message\":{\"content\":\"Done!\"},\"done\":true,\"prompt_eval_count\":8,\"prompt_eval_duration\":50000000,\"eval_count\":4,\"eval_duration\":100000000,\"load_duration\":10000000}\n"
+        )
+        .to_string();
+        let url = spawn_mock_server(ndjson, "application/x-ndjson").await;
+        let abort = AtomicBool::new(false);
+        let mut collected = String::new();
+        let res = run_llm_iteration(
+            "run-ollama-thinking",
+            &LlmRunRequest {
+                endpoint_url: url,
+                endpoint_type: "ollama".into(),
+                auth_header: None,
+                model_name: "gemma4:12b".into(),
+                quant_label: "Q4_K_M".into(),
+                backend_tag: "CUDA".into(),
+                prompt: "think".into(),
+                num_ctx: 2048,
+                max_tokens: 32,
+                temperature: 0.0,
+                seed: 42,
+            },
+            &abort,
+            |t| collected.push_str(t),
+        )
+        .await
+        .unwrap();
+
+        assert!(!res.interrupted);
+        assert_eq!(collected, "Let me think. Done!");
+        assert_eq!(res.sample.output_tokens, 4);
+        assert_eq!(res.sample.output_sha256.len(), 64);
     }
 }

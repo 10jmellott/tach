@@ -546,6 +546,56 @@ async function toggleArchivePreset(preset: SuitePreset) {
   }
 }
 
+async function duplicatePreset(preset: SuitePreset) {
+  const moduleType = preset.moduleType
+  if (moduleType !== 'llm' && moduleType !== 'comfyui') return
+
+  const cfgObj =
+    moduleType === 'llm'
+      ? {
+          modelName: llmForm.modelName.trim(),
+          endpointType: llmForm.endpointType,
+          numCtx: Number(llmForm.numCtx) || 4096,
+          targetInputTokens: Number(llmForm.targetInputTokens) || 0,
+          maxTokens: Number(llmForm.maxTokens) || 256,
+          temperature: Number(llmForm.temperature) || 0,
+          seed: Number(llmForm.seed) || 42,
+          prompt: llmForm.prompt,
+        }
+      : {
+          resolution: imgForm.resolution.trim() || '1024x1024',
+          steps: Number(imgForm.steps) || 8,
+          batchSize: Number(imgForm.batchSize) || 1,
+          sampler: imgForm.sampler.trim() || 'Euler',
+          cfg: Number(imgForm.cfg) || 1.0,
+          seed: Number(imgForm.seed) || 42,
+          modelName: imgForm.modelName.trim(),
+          prompt: imgForm.prompt,
+          workflowJson: imgForm.workflowJson,
+        }
+
+  const existing = parseCfg(preset.configJson)
+  const nextCfg = { ...existing, ...cfgObj }
+  const copyName = `${preset.presetName} (Copy)`
+
+  try {
+    const created = await store.createPreset(moduleType, copyName, JSON.stringify(nextCfg, null, 2))
+    toast.push({
+      title: 'Benchmark duplicated',
+      description: `Created "${created.presetName}".`,
+      variant: 'success',
+    })
+    if (moduleType === 'comfyui') void validateAllComfyBenchmarks()
+    openEditor(created)
+  } catch (err) {
+    toast.push({
+      title: 'Duplicate failed',
+      description: err instanceof Error ? err.message : String(err),
+      variant: 'error',
+    })
+  }
+}
+
 async function removePreset(preset: SuitePreset) {
   try {
     await store.deletePreset(preset.id)
@@ -1158,6 +1208,13 @@ async function pingEndpoint() {
               >
                 <AyuIcon name="trash" size="sm" />
                 Remove
+              </AyuButton>
+              <AyuButton
+                variant="secondary"
+                @click="duplicatePreset(editingBenchmark)"
+              >
+                <AyuIcon name="copy" size="sm" />
+                Duplicate
               </AyuButton>
             </template>
           </div>
