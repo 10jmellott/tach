@@ -10,7 +10,7 @@ const props = withDefaults(
   }>(),
   {
     tone: 'primary',
-    height: 44,
+    height: 36,
   }
 )
 
@@ -57,7 +57,7 @@ const areaData = computed(() => {
 <style scoped>
 .gbs-sparkline {
   width: 100%;
-  height: 44px;
+  height: 36px;
   display: block;
 }
 
@@ -70,7 +70,7 @@ const areaData = computed(() => {
 .gbs-sparkline__line {
   fill: none;
   stroke: var(--spark-color);
-  stroke-width: 2;
+  stroke-width: 1.5;
   vector-effect: non-scaling-stroke;
   stroke-linejoin: round;
   stroke-linecap: round;
@@ -78,7 +78,7 @@ const areaData = computed(() => {
 
 .gbs-sparkline__area {
   fill: var(--spark-color);
-  fill-opacity: 0.14;
+  fill-opacity: 0.09;
   stroke: none;
 }
 </style>

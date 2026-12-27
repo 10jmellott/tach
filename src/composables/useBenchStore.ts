@@ -32,12 +32,12 @@ export interface ProfileBuilderDraft {
 }
 
 const VIEW_TITLES: Record<ViewId, string> = {
-  dashboard: 'Dashboard',
-  catalog: 'Hardware Catalog',
-  suite: 'Suite Builder',
-  monitor: 'Live Monitor',
-  compare: 'A/B Studio',
-  history: 'Run History',
+  dashboard: 'Overview',
+  monitor: 'Run',
+  suite: 'Suites',
+  history: 'Results',
+  catalog: 'Hardware',
+  compare: 'Compare',
   settings: 'Settings',
 }
 
@@ -90,7 +90,7 @@ const orchestratorState = ref<OrchestratorState>({
   iteration: 0,
   totalIterations: 3,
   progressPct: 0,
-  message: 'Ready to execute benchmark suite',
+  message: 'Ready to run benchmark suite',
   dryRun: true,
   currentStep: 0,
   totalSteps: 0,
@@ -108,7 +108,7 @@ let listenersBound = false
 export function setActiveView(view: ViewId) {
   activeView.value = view
   if (typeof document !== 'undefined') {
-    document.title = `${VIEW_TITLES[view]} | GPU Bench Studio`
+    document.title = `${VIEW_TITLES[view]} | Tach`
   }
 }
 
@@ -125,6 +125,9 @@ const store = reactive({
   activeProfileId,
   activeProfile: computed(() =>
     profiles.value.find((p) => p.id === activeProfileId.value) ?? profiles.value[0] ?? null
+  ),
+  activeProfileRuns: computed(() =>
+    runs.value.filter((r) => r.profileId === activeProfileId.value)
   ),
   baselineProfileId,
   challengerProfileId,

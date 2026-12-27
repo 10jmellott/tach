@@ -18,13 +18,13 @@ import type { SidebarNavSection } from '@10jmellott/ayu-radix/components/Sidebar
 import type { AyuAppearance } from '@10jmellott/ayu-radix'
 import { useBenchStore } from '@/composables/useBenchStore'
 import type { ViewId } from '@/types/bench'
+import TachLogo from '@/components/TachLogo.vue'
 import UacElevationModal from '@/components/UacElevationModal.vue'
 
 const { appearance, accentColor, radius, scaling, panelBackground } = useAyuTheme()
 const store = useBenchStore()
 
 onMounted(() => {
-  // Default to Mirage (warm slate dark) when no explicit user preference exists yet
   if (typeof window !== 'undefined' && !window.localStorage.getItem('ayu-radix-theme-config')) {
     appearance.value = 'mirage'
   }
@@ -52,26 +52,31 @@ function vendorTone(vendor: string) {
 
 const navSections = computed<SidebarNavSection[]>(() => [
   {
-    id: 'benchmarks',
-    label: 'Benchmarks',
+    id: 'benchmark',
+    label: 'Benchmark',
     items: [
-      { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
-      { id: 'catalog', label: 'Hardware Catalog', icon: 'grid', badge: store.catalog?.gpus.length || undefined },
-      { id: 'suite', label: 'Suite Builder', icon: 'widgets', badge: store.presets.length },
+      { id: 'dashboard', label: 'Overview', icon: 'dashboard' },
       {
         id: 'monitor',
-        label: 'Live Monitor',
+        label: 'Run',
         icon: 'terminal',
-        badge: store.isRunActive ? 'RUN' : undefined,
+        badge: store.isRunActive ? 'LIVE' : undefined,
+      },
+      { id: 'suite', label: 'Suites', icon: 'widgets', badge: store.presets.length },
+      {
+        id: 'history',
+        label: 'Results',
+        icon: 'folder',
+        badge: store.activeProfileRuns.length || undefined,
       },
     ],
   },
   {
-    id: 'analysis',
-    label: 'Analysis & System',
+    id: 'system',
+    label: 'System',
     items: [
-      { id: 'compare', label: 'A/B Studio', icon: 'layers' },
-      { id: 'history', label: 'Run History', icon: 'folder', badge: store.runs.length || undefined },
+      { id: 'catalog', label: 'Hardware', icon: 'grid', badge: store.catalog?.gpus.length || undefined },
+      { id: 'compare', label: 'Compare', icon: 'layers' },
       { id: 'settings', label: 'Settings', icon: 'settings' },
     ],
   },
@@ -92,6 +97,12 @@ const liveReadout = computed(() => {
   const t = store.latestTelemetry
   if (!t) return '--°C · --W · -- RPM'
   return `${t.gpuTempC.toFixed(0)}°C · ${t.powerW.toFixed(0)}W · ${t.fanRpm ?? 0} RPM`
+})
+
+const activeCardMeta = computed(() => {
+  const p = store.activeProfile
+  if (!p) return 'No active profile'
+  return `${Math.round(p.vramMb / 1024)} GB ${p.gpuMemoryType ?? 'VRAM'}`
 })
 
 const phaseTone = computed(() => {
@@ -135,16 +146,15 @@ const phaseTone = computed(() => {
 
           <template #brand>
             <div class="gbs-brand">
-              <span class="gbs-brand__mark" aria-hidden="true">
-                <AyuIcon name="desktop" size="sm" />
-              </span>
-              <span class="gbs-brand__title">GPU Bench Studio</span>
+              <TachLogo :size="18" />
+              <span class="gbs-brand__title">Tach</span>
               <AyuBadge
-                :tone="store.runtimeMode === 'tauri' ? 'success' : 'info'"
+                v-if="store.runtimeMode === 'browser'"
+                tone="neutral"
                 variant="soft"
                 mono
               >
-                {{ store.runtimeMode === 'tauri' ? 'DESKTOP' : 'PREVIEW' }}
+                SIM
               </AyuBadge>
             </div>
           </template>
@@ -155,6 +165,7 @@ const phaseTone = computed(() => {
                 v-model="store.activeProfileId"
                 :options="profileOptions"
                 placeholder="Select profile"
+                mode="native"
               />
             </div>
             <AyuBadge
@@ -168,8 +179,7 @@ const phaseTone = computed(() => {
           </div>
 
           <template #actions>
-            <span class="gbs-live-pill tabular-nums" :title="'Live GPU Core Temp, Total Board Power, Fan Speed'">
-              <AyuIcon name="tune" size="sm" />
+            <span class="gbs-live-pill tabular-nums" title="Live GPU core temp, board power, fan speed">
               {{ liveReadout }}
             </span>
             <AyuToggleGroup
@@ -188,15 +198,15 @@ const phaseTone = computed(() => {
         <AyuSidebarNav
           :model-value="store.activeView"
           :sections="navSections"
-          aria-label="Primary workbench"
+          aria-label="Primary navigation"
           @update:model-value="(id) => { onSelectNav(id); closeSidebar(); }"
         >
           <template #footer>
             <div class="gbs-sidebar-foot">
-              <div class="gbs-sidebar-foot__label">Hardware Catalog</div>
+              <div class="gbs-sidebar-foot__label">{{ store.activeProfile?.label ?? 'Active Card' }}</div>
               <div class="gbs-sidebar-foot__meta tabular-nums">
-                <span>{{ store.catalog?.gpus.length ?? 0 }} GPUs · {{ store.catalog?.cpus.length ?? 0 }} CPUs</span>
-                <span>{{ store.presets.length }} Presets</span>
+                <span>{{ activeCardMeta }}</span>
+                <span>{{ store.presets.length }} presets</span>
               </div>
             </div>
           </template>
@@ -220,21 +230,13 @@ const phaseTone = computed(() => {
       <template #status-bar>
         <AyuStatusBar variant="surface" density="compact" bordered :live="false" aria-label="System telemetry status">
           <template #left>
-            <span class="gbs-status-item">
-              <AyuIcon name="folder" size="sm" />
-              DB: {{ store.dbDiagnostics?.journalMode ?? 'WAL' }}
-            </span>
-            <span class="gbs-status-item">
-              Provider: <strong>{{ store.latestTelemetry?.provider ?? 'initializing' }}</strong>
-            </span>
-            <span class="gbs-status-item">
-              UAC: {{ store.elevationStatus?.isElevated ? 'Admin' : store.elevationStatus?.isWindows ? 'Standard' : 'N/A' }}
-            </span>
+            <span class="gbs-status-item">SQLite {{ store.dbDiagnostics?.journalMode ?? 'WAL' }}</span>
+            <span class="gbs-status-item">Sensor: <strong>{{ store.latestTelemetry?.provider ?? 'init' }}</strong></span>
           </template>
 
           <template #default>
             <span class="gbs-status-item">
-              Guardrail: Core &le; {{ store.settings.thermalCoreLimitC }}°C · Hotspot &le; {{ store.settings.thermalHotspotLimitC }}°C
+              Thermal cap: {{ store.settings.thermalCoreLimitC }}°C / {{ store.settings.thermalHotspotLimitC }}°C
             </span>
           </template>
 
@@ -242,7 +244,7 @@ const phaseTone = computed(() => {
             <AyuBadge :tone="phaseTone" variant="soft" mono>
               {{ store.orchestratorState.phase.toUpperCase() }}
             </AyuBadge>
-            <span class="gbs-status-item">Offline · Loopback Only</span>
+            <span class="gbs-status-item">Local only</span>
           </template>
         </AyuStatusBar>
       </template>
@@ -260,23 +262,12 @@ const phaseTone = computed(() => {
   gap: var(--space-2);
 }
 
-.gbs-brand__mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-control);
-  background-color: var(--accent-primary-soft);
-  color: var(--accent-text);
-}
-
 .gbs-brand__title {
   font-family: var(--font-title);
   font-size: var(--text-label-lg);
   font-weight: var(--font-weight-bold);
   color: var(--text-strong);
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
 }
 
 .gbs-header-center {
@@ -292,8 +283,7 @@ const phaseTone = computed(() => {
 .gbs-live-pill {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-1) var(--space-3);
+  padding: 3px var(--space-3);
   border-radius: var(--radius-badge);
   background-color: var(--surface-panel-bg);
   border: var(--border-width-thin) solid var(--border-default);
@@ -323,7 +313,7 @@ const phaseTone = computed(() => {
   border: var(--border-width-thin) solid var(--border-default);
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-0-5);
 }
 
 .gbs-sidebar-foot__label {
@@ -331,12 +321,16 @@ const phaseTone = computed(() => {
   font-size: var(--text-label-sm);
   font-weight: var(--font-weight-semibold);
   color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .gbs-sidebar-foot__meta {
   display: flex;
   justify-content: space-between;
-  font-size: var(--text-body-sm);
+  font-family: var(--font-code);
+  font-size: 11px;
   color: var(--text-muted);
 }
 
@@ -344,6 +338,8 @@ const phaseTone = computed(() => {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  font-family: var(--font-code);
+  font-size: 11px;
 }
 
 @media (max-width: 900px) {

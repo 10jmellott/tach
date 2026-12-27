@@ -43,7 +43,7 @@ const DEFAULT_MONITOR_JSON = JSON.stringify({
 const simProfiles: HardwareProfile[] = [
   {
     id: 'card-a-rx6950xt',
-    label: 'Card A — RX 6950 XT',
+    label: 'Radeon RX 6950 XT',
     gpuVendor: 'AMD',
     gpuName: 'XFX Speedster MERC 319 AMD Radeon RX 6950 XT',
     vramMb: 16384,
@@ -55,7 +55,7 @@ const simProfiles: HardwareProfile[] = [
     hagsEnabled: true,
     monitorConfigJson: DEFAULT_MONITOR_JSON,
     ambientTempC: 22.5,
-    notes: 'Baseline RDNA 2 16 GB GDDR6 profile prior to swap.',
+    notes: 'RDNA 2 · 16 GB GDDR6 workstation profile.',
     createdAt: '2026-12-26T18:00:00Z',
     gpuCatalogId: 'amd-rx-6950-xt',
     gpuArchitecture: 'RDNA 2',
@@ -89,7 +89,7 @@ const simProfiles: HardwareProfile[] = [
   },
   {
     id: 'card-b-rtx4080s',
-    label: 'Card B — RTX 4080 Super',
+    label: 'GeForce RTX 4080 Super',
     gpuVendor: 'NVIDIA',
     gpuName: 'Zotac NVIDIA GeForce RTX 4080 Super',
     vramMb: 16384,
@@ -101,7 +101,7 @@ const simProfiles: HardwareProfile[] = [
     hagsEnabled: true,
     monitorConfigJson: DEFAULT_MONITOR_JSON,
     ambientTempC: 22.5,
-    notes: 'Challenger Ada Lovelace 16 GB GDDR6X profile (native FP8 Tensor Cores).',
+    notes: 'Ada Lovelace · 16 GB GDDR6X workstation profile (native FP8).',
     createdAt: '2026-12-26T18:05:00Z',
     gpuCatalogId: 'nv-rtx-4080-super',
     gpuArchitecture: 'Ada Lovelace',
@@ -445,13 +445,13 @@ let simSettings: AppSettings = {
 }
 
 let simChecklist: PreswapStep[] = [
-  { id: 1, title: 'Execute Baseline Runs', description: 'Run full suite on XFX Radeon RX 6950 XT ensuring CV <= 3.0% across measured iterations.', completed: true },
-  { id: 2, title: 'Export and Back Up Data', description: 'Generate HTML, CSV, and SQLite backup (benchmark_studio.db) to secondary storage.', completed: false },
-  { id: 3, title: 'Power Delivery Inspection', description: 'Confirm dedicated 8-pin PCIe leads or ATX 3.0 native 12V-2x6 / 12VHPWR 600W cable.', completed: false },
-  { id: 4, title: 'Clean Driver Uninstallation', description: 'Boot Windows 11 Safe Mode and run DDU (Clean and shutdown for new graphics card).', completed: false },
-  { id: 5, title: 'Physical Hardware Swap', description: 'Seat Zotac RTX 4080 Super in PCIe 4.0 x16 slot and verify power connector seating.', completed: false },
-  { id: 6, title: 'Platform Verification', description: 'Confirm Resizable BAR enabled in BIOS, install NVIDIA driver, verify 4K@144Hz HDR + 1440p@144Hz.', completed: false },
-  { id: 7, title: 'Run Challenger Validation', description: 'Record ambient temp, select Card B — RTX 4080 Super, run locked suite, export A/B report.', completed: false },
+  { id: 1, title: 'Execute Baseline Runs', description: 'Run the suite on the current GPU ensuring CV <= 3.0% across measured iterations.', completed: true },
+  { id: 2, title: 'Export and Back Up Data', description: 'Export results (CSV, Markdown, JSON) and back up benchmark_studio.db to secondary storage.', completed: false },
+  { id: 3, title: 'Power Delivery Inspection', description: 'Confirm dedicated 8-pin PCIe leads or ATX 3.0/3.1 native 12V-2x6 / 12VHPWR cabling.', completed: false },
+  { id: 4, title: 'Clean Driver Uninstallation', description: 'Boot safe mode and run DDU (or uninstall existing driver stack cleanly) before powering down.', completed: false },
+  { id: 5, title: 'Physical Hardware Swap', description: 'Seat the replacement GPU firmly in the primary PCIe x16 slot and verify power connector seating.', completed: false },
+  { id: 6, title: 'Platform Verification', description: 'Confirm Resizable BAR / SAM in BIOS, install clean drivers, and match display refresh/HDR topology.', completed: false },
+  { id: 7, title: 'Record & Run Comparison', description: 'Record ambient temp, activate the new profile, run matching presets, and optionally open Compare.', completed: false },
 ]
 
 interface SimComparisonSeed {
@@ -494,7 +494,7 @@ const simRuns: RunListItem[] = SIM_PAIRS.flatMap((pair, idx) => {
     {
       id: `sim-run-a-${pair.presetId}`,
       profileId: 'card-a-rx6950xt',
-      profileLabel: 'Card A — RX 6950 XT',
+      profileLabel: 'Radeon RX 6950 XT',
       presetId: pair.presetId,
       presetName: pair.presetName,
       moduleType: pair.moduleType,
@@ -513,7 +513,7 @@ const simRuns: RunListItem[] = SIM_PAIRS.flatMap((pair, idx) => {
     {
       id: `sim-run-b-${pair.presetId}`,
       profileId: 'card-b-rtx4080s',
-      profileLabel: 'Card B — RTX 4080 Super',
+      profileLabel: 'GeForce RTX 4080 Super',
       presetId: pair.presetId,
       presetName: pair.presetName,
       moduleType: pair.moduleType,
@@ -631,51 +631,78 @@ function backendLabelFor(vendor: string, fp8: boolean, isComfy: boolean): string
 function buildSimComparison(baselineId: string, challengerId: string): ComparisonReport {
   const baselineProfile = simProfiles.find((p) => p.id === baselineId) ?? simProfiles[0]!
   const challengerProfile = simProfiles.find((p) => p.id === challengerId) ?? simProfiles[1]!
-  const rows: PresetComparisonRow[] = SIM_PAIRS.map((p) => {
-    const absDelta = p.bVal - p.aVal
-    const pctDelta = ((p.bVal - p.aVal) / p.aVal) * 100
-    const speedup = p.higherIsBetter ? p.bVal / p.aVal : p.aVal / p.bVal
-    const effDeltaPct = ((p.bEff - p.aEff) / p.aEff) * 100
+
+  const rows: PresetComparisonRow[] = []
+  for (const preset of simPresets) {
+    const aRuns = simRuns.filter(
+      (r) => r.profileId === baselineId && r.presetId === preset.id && !r.isWarmup && r.status === 'completed' && r.primaryMetricValue != null
+    )
+    const bRuns = simRuns.filter(
+      (r) => r.profileId === challengerId && r.presetId === preset.id && !r.isWarmup && r.status === 'completed' && r.primaryMetricValue != null
+    )
+    if (!aRuns.length || !bRuns.length) continue
+
+    const aLatest = aRuns[0]!
+    const bLatest = bRuns[0]!
+    const aVal = aRuns.reduce((sum, r) => sum + (r.primaryMetricValue ?? 0), 0) / aRuns.length
+    const bVal = bRuns.reduce((sum, r) => sum + (r.primaryMetricValue ?? 0), 0) / bRuns.length
+    const aEff = aLatest.efficiencyValue ?? 0
+    const bEff = bLatest.efficiencyValue ?? 0
+    const aCv = aLatest.cvPct ?? 1.5
+    const bCv = bLatest.cvPct ?? 1.5
+
+    const meta = SIM_PAIRS.find((p) => p.presetId === preset.id)
+    const higherIsBetter = meta ? meta.higherIsBetter : preset.moduleType !== 'comfyui'
+    const metricLabel = meta?.metricLabel ?? (preset.moduleType === 'llm' ? 'Decode TPS' : preset.moduleType === 'comfyui' ? 'Wall Time' : 'Average FPS')
+    const unit = meta?.unit ?? (preset.moduleType === 'llm' ? 'tok/s' : preset.moduleType === 'comfyui' ? 's' : 'FPS')
+    const effLabel = meta?.effLabel ?? (preset.moduleType === 'llm' ? 'tok/s/W' : preset.moduleType === 'comfyui' ? 'img/Wh' : 'FPS/W')
+
+    const absDelta = bVal - aVal
+    const pctDelta = aVal ? ((bVal - aVal) / aVal) * 100 : 0
+    const speedup = higherIsBetter ? (aVal > 0 ? bVal / aVal : 0) : (bVal > 0 ? aVal / bVal : 0)
+    const effDeltaPct = aEff > 0 ? ((bEff - aEff) / aEff) * 100 : 0
+
     const aBackend =
-      p.moduleType === 'gaming'
+      preset.moduleType === 'gaming'
         ? baselineProfile.gpuVendor.toUpperCase() === 'APPLE' ? 'Metal' : 'DX12 / Vulkan'
-        : backendLabelFor(baselineProfile.gpuVendor, baselineProfile.gpuFp8Native, p.moduleType === 'comfyui')
+        : backendLabelFor(baselineProfile.gpuVendor, baselineProfile.gpuFp8Native, preset.moduleType === 'comfyui')
     const bBackend =
-      p.moduleType === 'gaming'
+      preset.moduleType === 'gaming'
         ? challengerProfile.gpuVendor.toUpperCase() === 'APPLE' ? 'Metal' : 'DX12 / Vulkan'
-        : backendLabelFor(challengerProfile.gpuVendor, challengerProfile.gpuFp8Native, p.moduleType === 'comfyui')
-    return {
-      presetId: p.presetId,
-      presetName: p.presetName,
-      moduleType: p.moduleType,
-      metricLabel: p.metricLabel,
-      unit: p.unit,
-      higherIsBetter: p.higherIsBetter,
-      baselineMedian: p.aVal,
-      challengerMedian: p.bVal,
+        : backendLabelFor(challengerProfile.gpuVendor, challengerProfile.gpuFp8Native, preset.moduleType === 'comfyui')
+
+    rows.push({
+      presetId: preset.id,
+      presetName: preset.presetName,
+      moduleType: preset.moduleType,
+      metricLabel,
+      unit,
+      higherIsBetter,
+      baselineMedian: aVal,
+      challengerMedian: bVal,
       absDelta,
       pctDelta,
       speedup,
-      baselineEfficiency: p.aEff,
-      challengerEfficiency: p.bEff,
-      efficiencyLabel: p.effLabel,
+      baselineEfficiency: aEff,
+      challengerEfficiency: bEff,
+      efficiencyLabel: effLabel,
       efficiencyDeltaPct: effDeltaPct,
-      baselineCvPct: p.aCv,
-      challengerCvPct: p.bCv,
-      unstableFlag: p.aCv > 5 || p.bCv > 5,
+      baselineCvPct: aCv,
+      challengerCvPct: bCv,
+      unstableFlag: aCv > 5 || bCv > 5,
       baselineBackend: aBackend,
       challengerBackend: bBackend,
-    }
-  })
+    })
+  }
 
   const fairnessWarnings = [
     'Backend asymmetry: Comparing different GPU ecosystems (CUDA / ROCm / oneAPI / Metal / Vulkan) reflects real runtime stacks — always cite exact backend tags.',
     'Upscaling separation: Keep native rendering strictly isolated from FSR/DLSS/XeSS/Frame Generation rows.',
-    'Display topology normalization: Verify identical monitor resolution, refresh rate, and HDR state across Card A and Card B.',
+    'Display topology normalization: Verify identical monitor resolution, refresh rate, and HDR state across both profiles.',
   ]
   if (baselineProfile.cpuName !== challengerProfile.cpuName) {
     fairnessWarnings.push(
-      `Platform CPU mismatch: Baseline uses '${baselineProfile.cpuName}' while Challenger uses '${challengerProfile.cpuName}'. CPU-bound gaming and prompt preprocessing may skew.`
+      `Platform CPU mismatch: Baseline uses '${baselineProfile.cpuName}' while Comparison uses '${challengerProfile.cpuName}'. CPU-bound gaming and prompt preprocessing may skew.`
     )
   }
   if (baselineProfile.chipsetName !== challengerProfile.chipsetName) {
@@ -694,12 +721,12 @@ function buildSimComparison(baselineId: string, challengerId: string): Compariso
   }
   if (baselineProfile.rebarEnabled !== challengerProfile.rebarEnabled) {
     fairnessWarnings.push(
-      `Resizable BAR mismatch: Baseline=${baselineProfile.rebarEnabled ? 'Enabled' : 'Disabled'} vs Challenger=${challengerProfile.rebarEnabled ? 'Enabled' : 'Disabled'}.`
+      `Resizable BAR mismatch: Baseline=${baselineProfile.rebarEnabled ? 'Enabled' : 'Disabled'} vs Comparison=${challengerProfile.rebarEnabled ? 'Enabled' : 'Disabled'}.`
     )
   }
   if (baselineProfile.hagsEnabled !== challengerProfile.hagsEnabled) {
     fairnessWarnings.push(
-      `HAGS mismatch: Baseline=${baselineProfile.hagsEnabled ? 'Enabled' : 'Disabled'} vs Challenger=${challengerProfile.hagsEnabled ? 'Enabled' : 'Disabled'}.`
+      `HAGS mismatch: Baseline=${baselineProfile.hagsEnabled ? 'Enabled' : 'Disabled'} vs Comparison=${challengerProfile.hagsEnabled ? 'Enabled' : 'Disabled'}.`
     )
   }
   if (baselineProfile.osVersion !== challengerProfile.osVersion) {
@@ -709,7 +736,7 @@ function buildSimComparison(baselineId: string, challengerId: string): Compariso
   }
   if (baselineProfile.gpuFp8Native !== challengerProfile.gpuFp8Native) {
     fairnessWarnings.push(
-      `Native FP8 asymmetry: Baseline native FP8=${baselineProfile.gpuFp8Native ? 'Yes' : 'No'} vs Challenger native FP8=${challengerProfile.gpuFp8Native ? 'Yes' : 'No'}.`
+      `Native FP8 asymmetry: Baseline native FP8=${baselineProfile.gpuFp8Native ? 'Yes' : 'No'} vs Comparison native FP8=${challengerProfile.gpuFp8Native ? 'Yes' : 'No'}.`
     )
   }
 
@@ -735,7 +762,7 @@ function formatLocalEndpointCheck(url: string, serviceType: string): EndpointHea
       serviceType,
       reachable: false,
       latencyMs: null,
-      details: 'Blocked non-local host (PRD §9.3 enforces loopback/LAN only).',
+      details: 'Blocked non-local host (loopback and private LAN endpoints only).',
       modelsOrStats: [],
     }
   }
@@ -756,20 +783,20 @@ function sleep(ms: number): Promise<void> {
 function formatSimExport(report: ComparisonReport, format: ExportFormat): string {
   if (format === 'json') return JSON.stringify(report, null, 2)
   if (format === 'csv') {
-    const header = 'preset_id,module,metric,card_a,card_b,pct_delta,speedup,eff_delta_pct,cv_a,cv_b'
+    const header = 'preset_id,module,metric,baseline,comparison,pct_delta,speedup,eff_delta_pct,cv_baseline,cv_comparison'
     const lines = report.rows.map(
       (r) => `${r.presetId},${r.moduleType},${r.metricLabel},${r.baselineMedian},${r.challengerMedian},${r.pctDelta.toFixed(1)},${r.speedup.toFixed(2)},${r.efficiencyDeltaPct.toFixed(1)},${r.baselineCvPct},${r.challengerCvPct}`
     )
     return [header, ...lines].join('\n')
   }
   if (format === 'markdown') {
-    const head = `# GPU Bench Studio — A/B Comparison Report\n\n- **Baseline:** ${report.baselineProfile.label}\n- **Challenger:** ${report.challengerProfile.label}\n\n| Preset | Module | Card A | Card B | Speedup | Eff Δ% | Stability |\n| --- | --- | ---: | ---: | ---: | ---: | --- |`
+    const head = `# Tach — Profile Comparison Report\n\n- **Baseline:** ${report.baselineProfile.label}\n- **Comparison:** ${report.challengerProfile.label}\n\n| Preset | Module | Baseline | Comparison | Speedup | Eff Δ% | Stability |\n| --- | --- | ---: | ---: | ---: | ---: | --- |`
     const body = report.rows.map(
-      (r) => `| \`${r.presetId}\` | ${r.moduleType} | ${r.baselineMedian} ${r.unit} | ${r.challengerMedian} ${r.unit} | **${r.speedup.toFixed(2)}x** | ${r.efficiencyDeltaPct >= 0 ? '+' : ''}${r.efficiencyDeltaPct.toFixed(1)}% | ${r.unstableFlag ? 'CV > 5%' : 'Stable'} |`
+      (r) => `| \`${r.presetId}\` | ${r.moduleType} | ${r.baselineMedian.toFixed(2)} ${r.unit} | ${r.challengerMedian.toFixed(2)} ${r.unit} | **${r.speedup.toFixed(2)}x** | ${r.efficiencyDeltaPct >= 0 ? '+' : ''}${r.efficiencyDeltaPct.toFixed(1)}% | ${r.unstableFlag ? 'CV > 5%' : 'Stable'} |`
     )
     return [head, ...body].join('\n')
   }
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>GPU Bench Studio Report</title></head><body><h1>GPU Bench Studio — A/B Report</h1><p>${report.baselineProfile.label} vs ${report.challengerProfile.label}</p><pre>${JSON.stringify(report.rows, null, 2)}</pre></body></html>`
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Tach — Profile Comparison Report</title></head><body><h1>Tach — Profile Comparison Report</h1><p>${report.baselineProfile.label} vs ${report.challengerProfile.label}</p><pre>${JSON.stringify(report.rows, null, 2)}</pre></body></html>`
 }
 
 // ============================================================================
@@ -1033,6 +1060,42 @@ export const bridge = {
 
       emitSimState({ phase: 'finalize', progressPct: 95, message: 'Computing medians, CV%, and flushing SQLite WAL transactions…' })
       await sleep(300)
+
+      const profile = simProfiles.find((p) => p.id === profileId)
+      const scale = profile?.gpuMemoryBandwidthGbps ? Math.max(0.55, Math.min(2.4, profile.gpuMemoryBandwidthGbps / 576)) : 1
+      const refMeta = SIM_PAIRS.find((p) => p.presetId === preset.id)
+      const baseVal = refMeta ? refMeta.aVal : preset.moduleType === 'llm' ? 48 : preset.moduleType === 'comfyui' ? 14 : 75
+      const primaryMetricValue =
+        preset.moduleType === 'comfyui'
+          ? Number(Math.max(2.1, baseVal / scale).toFixed(2))
+          : Number((baseVal * scale).toFixed(1))
+      const tdp = profile?.gpuTdpW && profile.gpuTdpW > 0 ? profile.gpuTdpW : 250
+      const efficiencyValue =
+        preset.moduleType === 'comfyui'
+          ? Number((1 / Math.max(0.18, (primaryMetricValue * tdp) / 3600)).toFixed(2))
+          : Number((primaryMetricValue / tdp).toFixed(3))
+      const completedAt = new Date().toISOString()
+
+      simRuns.unshift({
+        id: `sim-live-${Date.now()}`,
+        profileId,
+        profileLabel: profile?.label ?? profileId,
+        presetId: preset.id,
+        presetName: preset.presetName,
+        moduleType: preset.moduleType,
+        status: 'completed',
+        isWarmup: false,
+        iterationIndex: simSettings.measuredIterations,
+        startedAtUtc: completedAt,
+        endedAtUtc: completedAt,
+        primaryMetricLabel: refMeta?.metricLabel ?? (preset.moduleType === 'llm' ? 'Decode TPS' : preset.moduleType === 'comfyui' ? 'Wall Time' : 'Average FPS'),
+        primaryMetricValue,
+        efficiencyLabel: refMeta?.effLabel ?? (preset.moduleType === 'llm' ? 'tok/s/W' : preset.moduleType === 'comfyui' ? 'img/Wh' : 'FPS/W'),
+        efficiencyValue,
+        cvPct: 1.4,
+        errorMessage: null,
+      })
+
       emitSimState({
         phase: 'complete',
         progressPct: 100,

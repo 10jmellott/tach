@@ -131,9 +131,9 @@ function setPanelBg(v: string | string[]) {
   <section class="gbs-stack">
     <div class="gbs-page-head">
       <div class="gbs-page-title-group">
-        <h1 class="gbs-page-title">System Settings &amp; Diagnostics</h1>
+        <h1 class="gbs-page-title">Settings</h1>
         <p class="gbs-page-subtitle">
-          Sensor polling providers, thermal safety guardrails, local-only endpoints, and Ayu Radix theme customization.
+          Telemetry sensors, thermal limits, local endpoints, and theme configuration.
         </p>
       </div>
       <AyuButton variant="primary" :loading="saving" @click="save">
@@ -174,7 +174,7 @@ function setPanelBg(v: string | string[]) {
             label="Polling Cadence"
             :options="[
               { value: '250', label: '250 ms (High Frequency)' },
-              { value: '500', label: '500 ms (PRD Default)' },
+              { value: '500', label: '500 ms (Default)' },
               { value: '1000', label: '1000 ms (Low Overhead)' },
             ]"
           />
@@ -198,7 +198,7 @@ function setPanelBg(v: string | string[]) {
       <AyuCard variant="elevated" padding="lg">
         <div class="gbs-card-head">
           <h2 class="gbs-section-title">Local Inference Endpoints</h2>
-          <AyuBadge tone="success" variant="soft">PRD §9.3 Offline Guard</AyuBadge>
+          <AyuBadge tone="success" variant="soft">Local Only</AyuBadge>
         </div>
         <div class="gbs-stack">
           <AyuInput v-model="draft.ollamaEndpoint" label="Ollama Native URL" mono placeholder="http://127.0.0.1:11434" />

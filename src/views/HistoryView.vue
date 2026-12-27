@@ -18,13 +18,14 @@ import type { DataListItem } from '@10jmellott/ayu-radix/components/DataList.vue
 import type { TableColumn, TableRow } from '@10jmellott/ayu-radix/components/Table.vue'
 import { useBenchStore } from '@/composables/useBenchStore'
 import type { RunDetail, RunListItem } from '@/types/bench'
+import { downloadTextFile, exportProfileReport, profileSlug, type ProfileExportFormat } from '@/utils/profileExport'
 
 const store = useBenchStore()
 const toast = useToast()
 
 const search = ref('')
 const moduleFilter = ref('all')
-const profileFilter = ref('all')
+const profileFilter = ref('active')
 const unstableOnly = ref(false)
 
 const drawerOpen = ref(false)
@@ -52,9 +53,14 @@ const moduleOptions = [
 ]
 
 const profileOptions = computed(() => [
+  { value: 'active', label: `Current Card (${store.activeProfile?.label ?? 'Active'})` },
   { value: 'all', label: 'All Profiles' },
   ...store.profiles.map((p) => ({ value: p.id, label: p.label })),
 ])
+
+const effectiveProfileId = computed(() =>
+  profileFilter.value === 'active' ? store.activeProfileId : profileFilter.value
+)
 
 const gamingPresetOptions = computed(() =>
   store.presets
@@ -67,16 +73,16 @@ const cols: TableColumn[] = [
   { key: 'profileLabel', label: 'Profile' },
   { key: 'presetId', label: 'Preset', mono: true },
   { key: 'moduleType', label: 'Module', mono: true },
-  { key: 'metric', label: 'Primary Metric', mono: true },
+  { key: 'metric', label: 'Result', mono: true },
   { key: 'efficiency', label: 'Efficiency', mono: true },
-  { key: 'cv', label: 'CV% Stability' },
+  { key: 'cv', label: 'CV%', mono: true },
   { key: 'status', label: 'Status' },
 ]
 
 const filteredRuns = computed(() =>
   store.runs.filter((r) => {
     if (moduleFilter.value !== 'all' && r.moduleType !== moduleFilter.value) return false
-    if (profileFilter.value !== 'all' && r.profileId !== profileFilter.value) return false
+    if (effectiveProfileId.value !== 'all' && r.profileId !== effectiveProfileId.value) return false
     if (unstableOnly.value && !(r.cvPct != null && r.cvPct > 5)) return false
     if (search.value.trim()) {
       const q = search.value.trim().toLowerCase()
@@ -96,10 +102,10 @@ const rows = computed(() =>
     timestamp: r.startedAtUtc.slice(0, 19).replace('T', ' '),
     profileLabel: r.profileLabel,
     presetId: r.presetId,
-    moduleType: r.moduleType.toUpperCase(),
+    moduleType: r.moduleType === 'comfyui' ? 'IMG' : r.moduleType.toUpperCase(),
     metric: r.primaryMetricValue != null ? `${r.primaryMetricValue.toFixed(2)} ${r.primaryMetricLabel}` : '—',
     efficiency: r.efficiencyValue != null ? `${r.efficiencyValue.toFixed(2)} ${r.efficiencyLabel}` : '—',
-    cv: r.cvPct != null ? `${r.cvPct.toFixed(1)}%` : 'N/A',
+    cv: r.cvPct != null ? `${r.cvPct.toFixed(1)}%` : '—',
     unstable: r.cvPct != null && r.cvPct > 5,
     status: r.status.toUpperCase(),
   }))
@@ -155,6 +161,26 @@ async function onRowClick(row: TableRow) {
   drawerOpen.value = true
 }
 
+async function handleExport(format: ProfileExportFormat) {
+  const targetId = effectiveProfileId.value === 'all' ? store.activeProfileId : effectiveProfileId.value
+  const profile = store.profiles.find((p) => p.id === targetId) ?? store.activeProfile
+  if (!profile) return
+  const payload = exportProfileReport(profile, filteredRuns.value, format)
+  if (format === 'markdown' && navigator.clipboard) {
+    try {
+      await navigator.clipboard.writeText(payload)
+      toast.push({ title: 'Markdown copied', description: `${profile.label} results copied.`, variant: 'success' })
+      return
+    } catch {
+      // Fallback to download
+    }
+  }
+  const ext = format === 'markdown' ? 'md' : format
+  const mime = format === 'csv' ? 'text/csv' : 'text/markdown'
+  downloadTextFile(payload, `tach-${profileSlug(profile.label)}-results.${ext}`, mime)
+  toast.push({ title: `Exported ${format.toUpperCase()}`, description: `Saved ${profile.label} results.`, variant: 'success' })
+}
+
 async function handleImportCsv() {
   try {
     const cap = await store.importPresentMonCsv({
@@ -189,13 +215,18 @@ async function handleImportCsv() {
   <section class="gbs-stack">
     <div class="gbs-page-head">
       <div class="gbs-page-title-group">
-        <h1 class="gbs-page-title">Historical Archive &amp; Artifact Explorer</h1>
+        <h1 class="gbs-page-title">Results &amp; Run History</h1>
         <p class="gbs-page-subtitle">
-          Searchable SQLite WAL run ledger with stability filtering (CV &gt; 5%), PresentMon CSV import, and iteration inspection.
+          Measured benchmark runs, stability tracking (CV%), single-card export, and PresentMon CSV import.
         </p>
       </div>
       <div class="gbs-actions">
-        <AyuButton variant="primary" @click="importOpen = true">
+        <AyuButton size="sm" variant="secondary" @click="handleExport('csv')">Export CSV</AyuButton>
+        <AyuButton size="sm" variant="secondary" @click="handleExport('markdown')">
+          <AyuIcon name="copy" size="sm" />
+          Export Markdown
+        </AyuButton>
+        <AyuButton size="sm" variant="primary" @click="importOpen = true">
           <AyuIcon name="inbox" size="sm" />
           Import PresentMon CSV
         </AyuButton>
@@ -210,38 +241,39 @@ async function handleImportCsv() {
           placeholder="Search preset or profile…"
           style="flex: 1; min-width: 220px"
         />
-        <AyuSelect v-model="moduleFilter" :options="moduleOptions" />
-        <AyuSelect v-model="profileFilter" :options="profileOptions" />
-        <AyuSwitch v-model="unstableOnly" label="CV &gt; 5% Unstable Only" />
+        <AyuSelect v-model="moduleFilter" :options="moduleOptions" mode="native" />
+        <AyuSelect v-model="profileFilter" :options="profileOptions" mode="native" />
+        <AyuSwitch v-model="unstableOnly" label="CV &gt; 5% only" />
       </div>
     </AyuCard>
 
     <AyuCard variant="elevated" padding="lg">
       <div class="gbs-card-head">
-        <h2 class="gbs-section-title">Completed Runs ({{ filteredRuns.length }})</h2>
-        <span class="gbs-muted-sm">Click any row to inspect iteration samples, hashes, and artifact paths.</span>
+        <h2 class="gbs-section-title">Recorded Runs ({{ filteredRuns.length }})</h2>
+        <span class="gbs-muted-sm">Click any row to inspect platform snapshot, hashes, and artifacts.</span>
       </div>
 
-      <AyuTable
-        v-if="rows.length"
-        :columns="cols"
-        :rows="rows"
-        compact
-        striped
-        interactive
-        @row-click="onRowClick"
-      >
-        <template #cell-cv="{ row, value }">
-          <AyuBadge :tone="row.unstable ? 'warning' : 'success'" variant="soft" mono>
-            {{ row.unstable ? `⚠ ${value}` : value }}
-          </AyuBadge>
-        </template>
-        <template #cell-status="{ value }">
-          <AyuBadge :tone="value === 'COMPLETED' ? 'success' : 'error'" variant="soft" mono>
-            {{ value }}
-          </AyuBadge>
-        </template>
-      </AyuTable>
+      <div v-if="rows.length" class="gbs-table-region" tabindex="0" role="region" aria-label="Recorded benchmark runs">
+        <AyuTable
+          :columns="cols"
+          :rows="rows"
+          compact
+          striped
+          interactive
+          @row-click="onRowClick"
+        >
+          <template #cell-cv="{ row, value }">
+            <AyuBadge :tone="row.unstable ? 'warning' : 'success'" variant="soft" mono>
+              {{ row.unstable ? `⚠ ${value}` : value }}
+            </AyuBadge>
+          </template>
+          <template #cell-status="{ value }">
+            <AyuBadge :tone="value === 'COMPLETED' ? 'success' : 'error'" variant="soft" mono>
+              {{ value }}
+            </AyuBadge>
+          </template>
+        </AyuTable>
+      </div>
       <p v-else class="gbs-muted-sm">No runs match the current filter criteria.</p>
     </AyuCard>
 
@@ -262,12 +294,12 @@ async function handleImportCsv() {
 
     <AyuDialog
       v-model="importOpen"
-      title="Import PresentMon CSV (Mode 3)"
+      title="Import PresentMon CSV"
       description="Computes Average FPS, 1%/0.1% lows, p50–p99.9 frame times, GPU Busy %, hitch count, and FPS/W."
     >
       <form class="gbs-stack" @submit.prevent="handleImportCsv">
         <div class="gbs-form-grid">
-          <AyuSelect v-model="importForm.presetId" label="Target Preset" :options="gamingPresetOptions" />
+          <AyuSelect v-model="importForm.presetId" label="Target Preset" :options="gamingPresetOptions" mode="native" />
           <AyuInput v-model="importForm.gameTitle" label="Game Title" />
           <AyuInput v-model="importForm.resolution" label="Resolution" mono />
           <AyuInput v-model="importForm.avgPowerW" label="Avg Board Power (W)" inputmode="numeric" mono />

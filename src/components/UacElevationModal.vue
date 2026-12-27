@@ -14,7 +14,7 @@ async function relaunchElevated() {
     await bridge.requestAdminRelaunch()
     toast.push({
       title: 'Elevation requested',
-      description: 'Approve the Windows UAC prompt to restart GPU Bench Studio as Administrator.',
+      description: 'Approve the Windows UAC prompt to restart Tach as Administrator.',
       variant: 'info',
     })
   } catch (err) {
@@ -34,7 +34,7 @@ async function relaunchElevated() {
     v-model="store.uacModalOpen"
     variant="alert"
     title="Administrator Privileges Recommended"
-    description="PRD §9.1 — Kernel GPU sensors and PresentMon ETW trace capture require elevation on Windows 11."
+    description="Kernel GPU sensors and PresentMon ETW trace capture require elevation on Windows 11."
   >
     <div class="gbs-stack">
       <AyuCallout tone="warning" title="Unprivileged Mode Limitations">

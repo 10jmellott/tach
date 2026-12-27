@@ -26,7 +26,7 @@ const normalizedRows = computed(() =>
 
 <template>
   <figure class="gbs-bar-chart">
-    <figcaption class="gbs-section-title">{{ title ?? 'Card A vs Card B Throughput Comparison' }}</figcaption>
+    <figcaption class="gbs-section-title">{{ title ?? 'Profile Throughput Comparison' }}</figcaption>
     <div class="gbs-row-between">
       <div class="gbs-actions">
         <span class="gbs-bar-legend gbs-bar-legend--a">{{ baselineLabel }}</span>

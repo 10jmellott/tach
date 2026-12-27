@@ -482,9 +482,9 @@ impl Database {
                     ?40, ?41, ?42, ?43, ?44
                  )",
                 params![
-                    "card-a-rx6950xt", "Card A — RX 6950 XT", "AMD", "XFX Speedster MERC 319 AMD Radeon RX 6950 XT", 16384,
+                    "card-a-rx6950xt", "Radeon RX 6950 XT", "AMD", "XFX Speedster MERC 319 AMD Radeon RX 6950 XT", 16384,
                     "Adrenalin 24.9.1", "020.004.000.015", "AMD Ryzen 7 9800X3D", 32,
-                    1, 1, monitor_json, 22.5, "Baseline RDNA 2 16 GB GDDR6 profile prior to swap.", now,
+                    1, 1, monitor_json, 22.5, "RDNA 2 · 16 GB GDDR6 workstation profile.", now,
                     "amd-rx-6950-xt", "RDNA 2", "GDDR6", 256, 576.0, "PCIe 4.0 x16", 335, 0,
                     "amd-r7-9800x3d", "AMD", "Zen 5", "AM5", 8, 16,
                     "amd-x670e", "AMD X670E", "Workstation AM5 ATX (PCIe 5.0)", "2604",
@@ -513,9 +513,9 @@ impl Database {
                     ?40, ?41, ?42, ?43, ?44
                  )",
                 params![
-                    "card-b-rtx4080s", "Card B — RTX 4080 Super", "NVIDIA", "Zotac NVIDIA GeForce RTX 4080 Super", 16384,
+                    "card-b-rtx4080s", "GeForce RTX 4080 Super", "NVIDIA", "Zotac NVIDIA GeForce RTX 4080 Super", 16384,
                     "Game Ready / Studio 572.x", "95.03.44.00.89", "AMD Ryzen 7 9800X3D", 32,
-                    1, 1, monitor_json, 22.5, "Challenger Ada Lovelace 16 GB GDDR6X profile (native FP8 Tensor Cores).", now,
+                    1, 1, monitor_json, 22.5, "Ada Lovelace · 16 GB GDDR6X workstation profile (native FP8).", now,
                     "nv-rtx-4080-super", "Ada Lovelace", "GDDR6X", 256, 736.0, "PCIe 4.0 x16", 320, 1,
                     "amd-r7-9800x3d", "AMD", "Zen 5", "AM5", 8, 16,
                     "amd-x670e", "AMD X670E", "Workstation AM5 ATX (PCIe 5.0)", "2604",
@@ -835,13 +835,13 @@ impl Database {
             .map_err(|e| e.to_string())?;
         if checklist_count == 0 {
             let steps = vec![
-                (1, "Execute Baseline Runs", "Run full suite on XFX Radeon RX 6950 XT ensuring CV ≤ 3.0% across measured iterations."),
-                (2, "Export and Back Up Data", "Generate HTML, CSV, and SQLite backup (benchmark_studio.db) to secondary storage."),
-                (3, "Power Delivery Inspection", "Confirm dedicated 8-pin PCIe leads or ATX 3.0 native 12V-2x6 / 12VHPWR 600W cable."),
-                (4, "Clean Driver Uninstallation", "Boot Windows 11 Safe Mode and run DDU ('Clean and shutdown for new graphics card')."),
-                (5, "Physical Hardware Swap", "Seat Zotac RTX 4080 Super in PCIe 4.0 x16 slot and verify power connector seating."),
-                (6, "Platform Verification", "Confirm Resizable BAR enabled in BIOS, install NVIDIA driver, verify 4K@144Hz HDR + 1440p@144Hz."),
-                (7, "Run Challenger Validation", "Record ambient temp, select Card B — RTX 4080 Super, run locked suite, export A/B report."),
+                (1, "Execute Baseline Runs", "Run the suite on the current GPU ensuring CV ≤ 3.0% across measured iterations."),
+                (2, "Export and Back Up Data", "Export results (CSV, Markdown, JSON) and back up benchmark_studio.db to secondary storage."),
+                (3, "Power Delivery Inspection", "Confirm dedicated 8-pin PCIe leads or ATX 3.0/3.1 native 12V-2x6 / 12VHPWR cabling."),
+                (4, "Clean Driver Uninstallation", "Boot safe mode and run DDU (or uninstall existing driver stack cleanly) before powering down."),
+                (5, "Physical Hardware Swap", "Seat the replacement GPU firmly in the primary PCIe x16 slot and verify power connector seating."),
+                (6, "Platform Verification", "Confirm Resizable BAR / SAM in BIOS, install clean drivers, and match display refresh/HDR topology."),
+                (7, "Record & Run Comparison", "Record ambient temp, activate the new profile, run matching presets, and optionally open Compare."),
             ];
             for (id, title, desc) in steps {
                 conn.execute(
@@ -1949,7 +1949,7 @@ impl Database {
         let mut fairness_warnings = vec![
             "Backend asymmetry: Comparing different GPU ecosystems (CUDA / ROCm / oneAPI / Metal / Vulkan) reflects real runtime stacks — always cite exact backend tags.".to_string(),
             "Upscaling separation: Keep native rendering strictly isolated from FSR/DLSS/XeSS/Frame Generation rows.".to_string(),
-            "Display topology normalization: Verify identical monitor resolution, refresh rate, and HDR state across Card A and Card B.".to_string(),
+            "Display topology normalization: Verify identical monitor resolution, refresh rate, and HDR state across both profiles.".to_string(),
         ];
         if baseline_profile.cpu_name != challenger_profile.cpu_name {
             fairness_warnings.push(format!(

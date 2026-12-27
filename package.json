@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Local-first Tauri v2 desktop GPU upgrade benchmarking suite powered by @10jmellott/ayu-radix",
+  "description": "Tach — Local-first GPU benchmarking & hardware telemetry instrument",
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",

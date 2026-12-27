@@ -117,9 +117,9 @@ fn export_markdown(report: &ComparisonReport) -> String {
     let a = &report.baseline_profile;
     let b = &report.challenger_profile;
     let mut md = format!(
-        "# GPU Bench Studio — A/B Comparison Report\n\n\
-         - **Baseline (Card A):** {} (`{}`)\n\
-         - **Challenger (Card B):** {} (`{}`)\n\
+        "# Tach — Profile Comparison Report\n\n\
+         - **Baseline:** {} (`{}`)\n\
+         - **Comparison:** {} (`{}`)\n\
          - **Generated (UTC):** `{}`\n\n\
          ## Hardware & Platform Record\n\n\
          | Attribute | {} | {} |\n\
@@ -195,7 +195,7 @@ fn export_markdown(report: &ComparisonReport) -> String {
     }
 
     md.push_str(
-        "\n| Preset | Module | Metric | Card A | Card B | Δ% | Speedup | Eff Δ% | Stability |\n\
+        "\n| Preset | Module | Metric | Baseline | Comparison | Δ% | Speedup | Eff Δ% | Stability |\n\
          | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |\n",
     );
     for row in &report.rows {
@@ -327,7 +327,7 @@ fn export_html(report: &ComparisonReport) -> String {
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>GPU Bench Studio — A/B Upgrade Report</title>
+<title>Tach — Profile Comparison Report</title>
 <style>
   :root {{ color-scheme: dark; }}
   body {{ margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #1F2430; color: #CCCAC2; line-height: 1.5; }}
@@ -350,8 +350,8 @@ fn export_html(report: &ComparisonReport) -> String {
 </head>
 <body>
 <main>
-  <h1>GPU Bench Studio — A/B Upgrade Report</h1>
-  <p class="meta">Baseline: <strong>{a_label}</strong> ({a_gpu}) vs Challenger: <strong>{b_label}</strong> ({b_gpu}) · Generated {ts}</p>
+  <h1>Tach — Profile Comparison Report</h1>
+  <p class="meta">Baseline: <strong>{a_label}</strong> ({a_gpu}) vs Comparison: <strong>{b_label}</strong> ({b_gpu}) · Generated {ts}</p>
   <section class="kpis">
     <div class="card"><div>LLM Speedup</div><div class="kpi-val">{llm}</div></div>
     <div class="card"><div>ComfyUI Speedup</div><div class="kpi-val">{comfy}</div></div>

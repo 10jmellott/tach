@@ -22,10 +22,10 @@ const dryRun = ref(true)
 const PHASES: { id: RunPhase; label: string }[] = [
   { id: 'idle', label: 'IDLE' },
   { id: 'preflight', label: 'PREFLIGHT' },
-  { id: 'idle_baseline', label: 'IDLE_BASELINE' },
-  { id: 'warmup_run', label: 'WARMUP_RUN' },
-  { id: 'cooldown_gate', label: 'COOLDOWN_GATE' },
-  { id: 'measured_run', label: 'MEASURED_RUN' },
+  { id: 'idle_baseline', label: 'BASELINE' },
+  { id: 'warmup_run', label: 'WARMUP' },
+  { id: 'cooldown_gate', label: 'COOLDOWN' },
+  { id: 'measured_run', label: 'MEASURE' },
   { id: 'finalize', label: 'FINALIZE' },
   { id: 'complete', label: 'COMPLETE' },
 ]
@@ -35,8 +35,26 @@ const profileOptions = computed(() =>
 )
 
 const presetOptions = computed(() =>
-  store.presets.map((p) => ({ value: p.id, label: p.id }))
+  store.presets.map((p) => ({
+    value: p.id,
+    label: `[${p.moduleType === 'comfyui' ? 'IMG' : p.moduleType.toUpperCase()}] ${p.id} — ${p.presetName}`,
+  }))
 )
+
+const targetHardwareLine = computed(() => {
+  const p = store.activeProfile
+  if (!p) return 'No hardware profile selected'
+  return [
+    p.gpuName,
+    `${Math.round(p.vramMb / 1024)} GB ${p.gpuMemoryType ?? ''}`.trim(),
+    p.gpuArchitecture,
+    p.driverVersion,
+    p.cpuName,
+    `${p.ramGb} GB ${p.ramType ?? 'RAM'}`,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+})
 
 const currentPhaseIdx = computed(() =>
   PHASES.findIndex((p) => p.id === store.orchestratorState.phase)
@@ -82,9 +100,9 @@ async function handleAbort() {
   <section class="gbs-stack">
     <div class="gbs-page-head">
       <div class="gbs-page-title-group">
-        <h1 class="gbs-page-title">Live Execution Monitor</h1>
+        <h1 class="gbs-page-title">Benchmark Runner</h1>
         <p class="gbs-page-subtitle">
-          Deterministic PRD §5.2 state machine with thermal cooldown gating, streaming tokens, and rolling 60s telemetry.
+          Deterministic pipeline with idle baseline, warmup, thermal cooldown gating, and 500ms telemetry.
         </p>
       </div>
       <AyuBadge :tone="statusTone" variant="soft" mono>
@@ -94,48 +112,56 @@ async function handleAbort() {
 
     <!-- Launch Controls -->
     <AyuCard variant="elevated" padding="lg">
-      <div class="gbs-monitor-controls">
-        <div class="gbs-control-field">
-          <AyuSelect
-            v-model="store.activeProfileId"
-            label="Hardware Profile"
-            :options="profileOptions"
-            :disabled="store.isRunActive"
-          />
+      <div class="gbs-stack">
+        <div class="gbs-target-strip">
+          <span class="gbs-eyebrow">Target</span>
+          <span class="gbs-target-line">{{ targetHardwareLine }}</span>
         </div>
-        <div class="gbs-control-field gbs-control-field--wide">
-          <AyuSelect
-            v-model="store.selectedPresetId"
-            label="Benchmark Preset"
-            :options="presetOptions"
-            :disabled="store.isRunActive"
-          />
-        </div>
-        <div class="gbs-control-toggle">
-          <AyuSwitch
-            v-model="dryRun"
-            label="Simulated Dry-Run"
-            description="Accelerated loop without live local server"
-            :disabled="store.isRunActive"
-          />
-        </div>
-        <div class="gbs-actions">
-          <AyuButton
-            variant="primary"
-            :disabled="store.isRunActive"
-            @click="handleStart"
-          >
-            <AyuIcon name="terminal" size="sm" />
-            Start Run
-          </AyuButton>
-          <AyuButton
-            variant="destructive"
-            :disabled="!store.isRunActive"
-            @click="handleAbort"
-          >
-            <AyuIcon name="close" size="sm" />
-            Emergency Abort
-          </AyuButton>
+        <div class="gbs-monitor-controls">
+          <div class="gbs-control-field">
+            <AyuSelect
+              v-model="store.activeProfileId"
+              label="Hardware Profile"
+              :options="profileOptions"
+              mode="native"
+              :disabled="store.isRunActive"
+            />
+          </div>
+          <div class="gbs-control-field gbs-control-field--wide">
+            <AyuSelect
+              v-model="store.selectedPresetId"
+              label="Benchmark Preset"
+              :options="presetOptions"
+              mode="native"
+              :disabled="store.isRunActive"
+            />
+          </div>
+          <div class="gbs-control-toggle">
+            <AyuSwitch
+              v-model="dryRun"
+              label="Simulated Dry-Run"
+              description="Accelerated loop without live local server"
+              :disabled="store.isRunActive"
+            />
+          </div>
+          <div class="gbs-actions">
+            <AyuButton
+              variant="primary"
+              :disabled="store.isRunActive"
+              @click="handleStart"
+            >
+              <AyuIcon name="terminal" size="sm" />
+              Start Run
+            </AyuButton>
+            <AyuButton
+              variant="destructive"
+              :disabled="!store.isRunActive"
+              @click="handleAbort"
+            >
+              <AyuIcon name="close" size="sm" />
+              Abort
+            </AyuButton>
+          </div>
         </div>
       </div>
     </AyuCard>
@@ -230,6 +256,23 @@ async function handleAbort() {
 </template>
 
 <style scoped>
+.gbs-target-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  background-color: var(--bg-panel);
+  border: var(--border-width-thin) solid var(--border-default);
+}
+
+.gbs-target-line {
+  font-family: var(--font-code);
+  font-size: var(--text-code-sm);
+  color: var(--text-strong);
+}
+
 .gbs-monitor-controls {
   display: flex;
   flex-wrap: wrap;

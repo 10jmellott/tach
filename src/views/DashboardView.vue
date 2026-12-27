@@ -4,23 +4,25 @@ import {
   AyuBadge,
   AyuButton,
   AyuCard,
-  AyuCheckbox,
-  AyuDataList,
   AyuIcon,
-  AyuProgress,
+  AyuSelect,
+  AyuSwitch,
+  AyuTable,
   useToast,
 } from '@10jmellott/ayu-radix'
-import type { DataListItem } from '@10jmellott/ayu-radix/components/DataList.vue'
+import type { TableColumn } from '@10jmellott/ayu-radix/components/Table.vue'
 import { useBenchStore } from '@/composables/useBenchStore'
 import TelemetrySparkline from '@/components/TelemetrySparkline.vue'
+import { downloadTextFile, exportProfileReport, profileSlug, type ProfileExportFormat } from '@/utils/profileExport'
 
 const store = useBenchStore()
 const toast = useToast()
 const probing = ref(false)
+const quickDryRun = ref(true)
 
 const monitorTopology = computed(() => {
   const raw = store.activeProfile?.monitorConfigJson
-  if (!raw) return { primary: '3840x2160@144Hz HDR', secondary: '2560x1440@144Hz SDR' }
+  if (!raw) return { primary: '—', secondary: undefined }
   try {
     return JSON.parse(raw) as { primary: string; secondary?: string }
   } catch {
@@ -33,65 +35,153 @@ const activeVramLabel = computed(() => {
   return mb ? `${Math.round(mb / 1024)} GB` : 'VRAM'
 })
 
-const profileDataItems = computed<DataListItem[]>(() => {
+const profileSubtitle = computed(() => {
   const p = store.activeProfile
-  if (!p) return []
-  const gpuSpecParts = [
-    p.gpuArchitecture,
-    p.gpuMemoryType,
-    p.gpuMemoryBusBit ? `${p.gpuMemoryBusBit}-bit` : null,
-    p.gpuMemoryBandwidthGbps ? `${p.gpuMemoryBandwidthGbps} GB/s` : null,
-    p.gpuPcieInterface,
-    p.gpuTdpW ? `${p.gpuTdpW}W` : null,
-  ].filter(Boolean)
-  const cpuSpec = [
-    p.cpuName,
-    p.cpuCores && p.cpuThreads ? `${p.cpuCores}C/${p.cpuThreads}T` : null,
-    p.cpuSocket ? `(${p.cpuSocket})` : null,
-  ].filter(Boolean).join(' ')
-  const boardSpec = [
-    p.chipsetName,
-    p.motherboardModel,
-    p.biosVersion ? `BIOS ${p.biosVersion}` : null,
-  ].filter(Boolean).join(' · ') || 'Unspecified'
-  const ramSpec = [
-    `${p.ramGb} GB`,
-    p.ramType,
-    p.ramSpeedMts ? `${p.ramSpeedMts} MT/s` : null,
-    p.ramTimings ? `CL ${p.ramTimings}` : null,
-    p.ramChannels,
-    p.ramEcc ? 'ECC' : null,
-  ].filter(Boolean).join(' · ')
-  const osSpec = [p.osVersion, p.powerPlan].filter(Boolean).join(' · ') || 'Unspecified'
+  if (!p) return 'Select or create a hardware profile to start measuring.'
   return [
-    { label: 'GPU Model', value: p.gpuName, copyable: true },
-    { label: 'Vendor / VRAM', value: `${p.gpuVendor} · ${(p.vramMb / 1024).toFixed(0)} GB`, mono: true },
-    { label: 'GPU Specs', value: gpuSpecParts.join(' · ') || 'Unspecified', mono: true },
-    { label: 'Native FP8', value: p.gpuFp8Native ? 'Yes (Hardware FP8)' : 'No (Fallback)', badgeTone: p.gpuFp8Native ? 'success' : 'neutral' },
-    { label: 'Driver / VBIOS', value: `${p.driverVersion} · ${p.vbios ?? 'N/A'}`, mono: true },
-    { label: 'CPU', value: cpuSpec },
-    { label: 'Chipset / Board', value: boardSpec },
-    { label: 'System Memory', value: ramSpec, mono: true },
-    { label: 'Storage', value: p.storageSpec ?? 'Unspecified' },
-    { label: 'PSU', value: p.psuSpec ?? 'Unspecified' },
-    { label: 'OS / Power Plan', value: osSpec },
-    { label: 'Cooling / Chassis', value: p.chassisCooling ?? 'Unspecified' },
-    { label: 'ReBAR / HAGS', value: `${p.rebarEnabled ? 'Enabled' : 'Off'} / ${p.hagsEnabled ? 'On' : 'Off'}`, badgeTone: p.rebarEnabled && p.hagsEnabled ? 'success' : 'warning' },
-    { label: 'Displays', value: monitorTopology.value.secondary ? `${monitorTopology.value.primary} + ${monitorTopology.value.secondary}` : monitorTopology.value.primary, mono: true },
-    { label: 'Ambient Temp', value: p.ambientTempC != null ? `${p.ambientTempC.toFixed(1)} °C` : 'Unrecorded', mono: true },
+    p.gpuArchitecture,
+    `${Math.round(p.vramMb / 1024)} GB ${p.gpuMemoryType ?? ''}`.trim(),
+    p.driverVersion,
+    p.cpuName,
+    `${p.ramGb} GB ${p.ramType ?? 'RAM'}${p.ramSpeedMts ? `-${p.ramSpeedMts}` : ''}`,
   ]
+    .filter(Boolean)
+    .join(' · ')
 })
+
+const presetOptions = computed(() =>
+  store.presets.map((p) => ({
+    value: p.id,
+    label: `[${p.moduleType === 'comfyui' ? 'IMG' : p.moduleType.toUpperCase()}] ${p.id} — ${p.presetName}`,
+  }))
+)
 
 const tempSeries = computed(() => store.telemetryHistory.map((s) => s.gpuTempC))
 const powerSeries = computed(() => store.telemetryHistory.map((s) => s.powerW))
 const vramSeries = computed(() => store.telemetryHistory.map((s) => s.vramUsedMb))
 const clockSeries = computed(() => store.telemetryHistory.map((s) => s.coreClockMhz))
 
-const llmCount = computed(() => store.presets.filter((p) => p.moduleType === 'llm').length)
-const comfyCount = computed(() => store.presets.filter((p) => p.moduleType === 'comfyui').length)
-const gamingCount = computed(() => store.presets.filter((p) => p.moduleType === 'gaming').length)
+// Group latest completed run per preset for the active card scoreboard
+const activeCompletedRuns = computed(() =>
+  store.activeProfileRuns.filter((r) => !r.isWarmup && r.status === 'completed')
+)
 
-const checklistDone = computed(() => store.preswapSteps.filter((s) => s.completed).length)
+const scoreboardEntries = computed(() => {
+  const byPreset = new Map<string, (typeof activeCompletedRuns.value)[number]>()
+  for (const run of activeCompletedRuns.value) {
+    const prev = byPreset.get(run.presetId)
+    if (!prev || run.startedAtUtc > prev.startedAtUtc) {
+      byPreset.set(run.presetId, run)
+    }
+  }
+  return Array.from(byPreset.values()).sort((a, b) => a.presetId.localeCompare(b.presetId))
+})
+
+const domainSummary = computed(() => {
+  const avg = (vals: number[]) => (vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null)
+  const calc = (mt: 'llm' | 'comfyui' | 'gaming') => {
+    const subset = scoreboardEntries.value.filter((r) => r.moduleType === mt)
+    return {
+      count: subset.length,
+      primary: avg(subset.map((r) => r.primaryMetricValue).filter((v): v is number => v != null)),
+      eff: avg(subset.map((r) => r.efficiencyValue).filter((v): v is number => v != null)),
+    }
+  }
+  return {
+    llm: calc('llm'),
+    comfy: calc('comfyui'),
+    gaming: calc('gaming'),
+  }
+})
+
+const scoreboardCols: TableColumn[] = [
+  { key: 'presetId', label: 'Preset', mono: true },
+  { key: 'module', label: 'Module', mono: true },
+  { key: 'result', label: 'Result', mono: true },
+  { key: 'efficiency', label: 'Efficiency', mono: true },
+  { key: 'cv', label: 'CV%', mono: true },
+  { key: 'action', label: '' },
+]
+
+const scoreboardRows = computed(() =>
+  scoreboardEntries.value.map((r) => ({
+    id: r.presetId,
+    presetId: r.presetId,
+    module: r.moduleType === 'comfyui' ? 'IMG' : r.moduleType.toUpperCase(),
+    result: r.primaryMetricValue != null ? `${r.primaryMetricValue.toFixed(1)} ${r.primaryMetricLabel}` : '—',
+    efficiency: r.efficiencyValue != null ? `${r.efficiencyValue.toFixed(2)} ${r.efficiencyLabel}` : '—',
+    cv: r.cvPct != null ? `${r.cvPct.toFixed(1)}%` : '—',
+    unstable: r.cvPct != null && r.cvPct > 5,
+    action: 'Run',
+  }))
+)
+
+const systemSpecs = computed(() => {
+  const p = store.activeProfile
+  if (!p) return []
+  const gpuSpec = [
+    p.gpuArchitecture,
+    p.gpuMemoryType,
+    p.gpuMemoryBusBit ? `${p.gpuMemoryBusBit}-bit` : null,
+    p.gpuMemoryBandwidthGbps ? `${p.gpuMemoryBandwidthGbps} GB/s` : null,
+    p.gpuPcieInterface,
+    p.gpuTdpW ? `${p.gpuTdpW}W` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const cpuSpec = [
+    p.cpuName,
+    p.cpuCores && p.cpuThreads ? `${p.cpuCores}C/${p.cpuThreads}T` : null,
+    p.cpuSocket ? `(${p.cpuSocket})` : null,
+  ]
+    .filter(Boolean)
+    .join(' ')
+  const boardSpec = [p.chipsetName, p.motherboardModel, p.biosVersion ? `BIOS ${p.biosVersion}` : null]
+    .filter(Boolean)
+    .join(' · ')
+  const ramSpec = [
+    `${p.ramGb} GB`,
+    p.ramType,
+    p.ramSpeedMts ? `${p.ramSpeedMts} MT/s` : null,
+    p.ramTimings ? `(${p.ramTimings})` : null,
+    p.ramChannels,
+    p.ramEcc ? 'ECC' : null,
+  ]
+    .filter(Boolean)
+    .join(' ')
+  return [
+    { key: 'GPU', val: p.gpuName },
+    { key: 'GPU Specs', val: gpuSpec || '—' },
+    { key: 'Native FP8', val: p.gpuFp8Native ? 'Yes (Hardware FP8)' : 'No (Fallback)' },
+    { key: 'Driver / VBIOS', val: `${p.driverVersion} · ${p.vbios ?? '—'}` },
+    { key: 'CPU', val: cpuSpec },
+    { key: 'Chipset / Board', val: boardSpec || '—' },
+    { key: 'System Memory', val: ramSpec },
+    { key: 'Storage', val: p.storageSpec ?? '—' },
+    { key: 'PSU', val: p.psuSpec ?? '—' },
+    { key: 'OS / Power Plan', val: [p.osVersion, p.powerPlan].filter(Boolean).join(' · ') || '—' },
+    { key: 'Cooling', val: p.chassisCooling ?? '—' },
+    { key: 'ReBAR / HAGS', val: `${p.rebarEnabled ? 'Enabled' : 'Off'} / ${p.hagsEnabled ? 'On' : 'Off'}` },
+    {
+      key: 'Displays',
+      val: monitorTopology.value.secondary
+        ? `${monitorTopology.value.primary} + ${monitorTopology.value.secondary}`
+        : monitorTopology.value.primary,
+    },
+    { key: 'Ambient', val: p.ambientTempC != null ? `${p.ambientTempC.toFixed(1)} °C` : 'Unrecorded' },
+  ]
+})
+
+const endpointStrip = computed(() => [
+  { key: 'ollama', label: 'Ollama', url: store.settings.ollamaEndpoint },
+  { key: 'openai', label: 'OpenAI SSE', url: store.settings.openaiEndpoint },
+  { key: 'comfyui', label: 'ComfyUI', url: store.settings.comfyuiEndpoint },
+  { key: 'presentmon', label: 'PresentMon', url: store.settings.presentmonPath },
+])
+
+function healthFor(url: string) {
+  return store.endpointHealth.find((e) => e.endpointUrl === url)
+}
 
 async function testEndpoints() {
   probing.value = true
@@ -100,7 +190,7 @@ async function testEndpoints() {
     const online = res.filter((r) => r.reachable).length
     toast.push({
       title: 'Endpoint probe complete',
-      description: `${online}/${res.length} local inference endpoints responded.`,
+      description: `${online}/${res.length} local endpoints responded.`,
       variant: online > 0 ? 'success' : 'info',
     })
   } finally {
@@ -111,68 +201,81 @@ async function testEndpoints() {
 async function launchPreset(presetId: string) {
   store.selectedPresetId = presetId
   store.setActiveView('monitor')
-  await store.startRun(store.activeProfileId, presetId, true)
+  await store.startRun(store.activeProfileId, presetId, quickDryRun.value)
   toast.push({
-    title: 'Simulated dry-run started',
-    description: `Running ${presetId} through the PRD §5.2 state machine.`,
+    title: quickDryRun.value ? 'Dry-run started' : 'Benchmark started',
+    description: `${presetId} running on ${store.activeProfile?.label ?? store.activeProfileId}.`,
     variant: 'info',
   })
 }
 
-function openNewProfile() {
-  store.openProfileBuilder({ mode: 'create', editingProfileId: null })
-}
-
-function openEditActiveProfile() {
-  if (!store.activeProfile) return
-  store.openProfileBuilder({ mode: 'edit', editingProfileId: store.activeProfile.id })
+async function handleExport(format: ProfileExportFormat) {
+  const p = store.activeProfile
+  if (!p) return
+  const payload = exportProfileReport(p, store.activeProfileRuns, format)
+  if (format === 'markdown' && navigator.clipboard) {
+    try {
+      await navigator.clipboard.writeText(payload)
+      toast.push({ title: 'Markdown copied', description: `${p.label} summary copied.`, variant: 'success' })
+      return
+    } catch {
+      // Fall through to download
+    }
+  }
+  const ext = format === 'markdown' ? 'md' : format
+  const mime = format === 'csv' ? 'text/csv' : format === 'json' ? 'application/json' : 'text/markdown'
+  downloadTextFile(payload, `tach-${profileSlug(p.label)}-results.${ext}`, mime)
+  toast.push({ title: `Exported ${format.toUpperCase()}`, description: `Saved ${p.label} results.`, variant: 'success' })
 }
 </script>
 
 <template>
   <section class="gbs-stack">
+    <!-- Active Card Header -->
     <div class="gbs-page-head">
       <div class="gbs-page-title-group">
-        <h1 class="gbs-page-title">Hardware Profile Dashboard</h1>
-        <p class="gbs-page-subtitle">
-          Repeatable GPU, CPU, chipset, and memory validation harness with unified 500ms telemetry.
-        </p>
+        <span class="gbs-eyebrow">Active Hardware Profile</span>
+        <h1 class="gbs-page-title">{{ store.activeProfile?.label ?? 'Active System Overview' }}</h1>
+        <p class="gbs-page-subtitle">{{ profileSubtitle }}</p>
       </div>
       <div class="gbs-actions">
-        <AyuButton variant="secondary" @click="openNewProfile">
+        <AyuButton
+          size="sm"
+          variant="ghost"
+          :disabled="!store.activeProfile"
+          @click="store.activeProfile && store.openProfileBuilder({ mode: 'edit', editingProfileId: store.activeProfile.id })"
+        >
+          <AyuIcon name="edit" size="sm" />
+          Edit Profile
+        </AyuButton>
+        <AyuButton
+          size="sm"
+          variant="secondary"
+          @click="store.openProfileBuilder({ mode: 'create', editingProfileId: null })"
+        >
           <AyuIcon name="grid" size="sm" />
           New Profile
         </AyuButton>
-        <AyuButton variant="secondary" :disabled="!store.activeProfile" @click="openEditActiveProfile">
-          <AyuIcon name="edit" size="sm" />
-          Edit Active Profile
-        </AyuButton>
-        <AyuButton variant="secondary" @click="launchPreset('LLM-Code-Gen')">
+        <AyuButton size="sm" variant="primary" @click="store.setActiveView('monitor')">
           <AyuIcon name="terminal" size="sm" />
-          Run Selected Dry-Run
-        </AyuButton>
-        <AyuButton variant="primary" @click="store.setActiveView('monitor')">
-          <AyuIcon name="arrowRight" size="sm" />
-          Open Live Monitor
+          Open Runner
         </AyuButton>
       </div>
     </div>
 
-    <!-- Live 4-Card Telemetry Strip -->
+    <!-- Section 1: Live Telemetry Instrument Strip -->
     <div class="gbs-grid-4">
       <AyuCard variant="elevated" padding="md">
         <div class="gbs-kpi-card">
           <div class="gbs-kpi-label">
-            <span>Core / Hotspot Temp</span>
+            <span>Core Temp</span>
             <AyuBadge tone="info" variant="soft" mono>°C</AyuBadge>
           </div>
-          <div class="gbs-kpi-value">
-            {{ store.latestTelemetry?.gpuTempC.toFixed(1) ?? '--' }}°
-          </div>
+          <div class="gbs-kpi-value">{{ store.latestTelemetry?.gpuTempC.toFixed(1) ?? '--' }}°</div>
           <TelemetrySparkline :values="tempSeries" label="GPU core temperature history" tone="secondary" />
           <div class="gbs-kpi-meta">
-            <span>Hotspot: {{ store.latestTelemetry?.hotspotTempC.toFixed(1) ?? '--' }}°C</span>
-            <span>Limit: {{ store.settings.thermalCoreLimitC }}°C</span>
+            <span>Hotspot {{ store.latestTelemetry?.hotspotTempC.toFixed(1) ?? '--' }}°C</span>
+            <span>Cap {{ store.settings.thermalCoreLimitC }}°C</span>
           </div>
         </div>
       </AyuCard>
@@ -180,16 +283,14 @@ function openEditActiveProfile() {
       <AyuCard variant="elevated" padding="md">
         <div class="gbs-kpi-card">
           <div class="gbs-kpi-label">
-            <span>Total Board Power</span>
+            <span>Board Power</span>
             <AyuBadge tone="primary" variant="soft" mono>TBP</AyuBadge>
           </div>
-          <div class="gbs-kpi-value">
-            {{ store.latestTelemetry?.powerW.toFixed(0) ?? '--' }} W
-          </div>
+          <div class="gbs-kpi-value">{{ store.latestTelemetry?.powerW.toFixed(0) ?? '--' }} W</div>
           <TelemetrySparkline :values="powerSeries" label="Total board power history in watts" tone="primary" />
           <div class="gbs-kpi-meta">
-            <span>Fan: {{ store.latestTelemetry?.fanRpm ?? 0 }} RPM</span>
-            <span>Util: {{ store.latestTelemetry?.gpuUtilPct.toFixed(0) ?? 0 }}%</span>
+            <span>{{ store.latestTelemetry?.fanRpm ?? 0 }} RPM</span>
+            <span>Util {{ store.latestTelemetry?.gpuUtilPct.toFixed(0) ?? 0 }}%</span>
           </div>
         </div>
       </AyuCard>
@@ -197,7 +298,7 @@ function openEditActiveProfile() {
       <AyuCard variant="elevated" padding="md">
         <div class="gbs-kpi-card">
           <div class="gbs-kpi-label">
-            <span>VRAM Allocation</span>
+            <span>VRAM Usage</span>
             <AyuBadge tone="warning" variant="soft" mono>{{ activeVramLabel }}</AyuBadge>
           </div>
           <div class="gbs-kpi-value">
@@ -206,7 +307,7 @@ function openEditActiveProfile() {
           <TelemetrySparkline :values="vramSeries" label="VRAM usage history in MiB" tone="warning" />
           <div class="gbs-kpi-meta">
             <span>{{ store.latestTelemetry?.vramUsedMb.toFixed(0) ?? 0 }} MiB</span>
-            <span>Host RAM: {{ store.latestTelemetry?.ramUsedGb?.toFixed(1) ?? '--' }} GB</span>
+            <span>RAM {{ store.latestTelemetry?.ramUsedGb?.toFixed(1) ?? '--' }} GB</span>
           </div>
         </div>
       </AyuCard>
@@ -214,114 +315,148 @@ function openEditActiveProfile() {
       <AyuCard variant="elevated" padding="md">
         <div class="gbs-kpi-card">
           <div class="gbs-kpi-label">
-            <span>GPU Core Clock</span>
+            <span>Core Clock</span>
             <AyuBadge tone="success" variant="soft" mono>MHz</AyuBadge>
           </div>
-          <div class="gbs-kpi-value">
-            {{ store.latestTelemetry?.coreClockMhz.toFixed(0) ?? '--' }}
-          </div>
+          <div class="gbs-kpi-value">{{ store.latestTelemetry?.coreClockMhz.toFixed(0) ?? '--' }}</div>
           <TelemetrySparkline :values="clockSeries" label="GPU core clock history in MHz" tone="success" />
           <div class="gbs-kpi-meta">
-            <span>Mem: {{ store.latestTelemetry?.memClockMhz.toFixed(0) ?? '--' }} MHz</span>
-            <span>CPU: {{ store.latestTelemetry?.cpuUtilPct?.toFixed(0) ?? '--' }}%</span>
+            <span>Mem {{ store.latestTelemetry?.memClockMhz.toFixed(0) ?? '--' }} MHz</span>
+            <span>CPU {{ store.latestTelemetry?.cpuUtilPct?.toFixed(0) ?? '--' }}%</span>
           </div>
         </div>
       </AyuCard>
     </div>
 
-    <div class="gbs-grid-2">
-      <!-- Active Hardware Profile Snapshot -->
-      <AyuCard variant="elevated" padding="lg">
-        <div class="gbs-card-head">
-          <h2 class="gbs-section-title">Active Profile Validation</h2>
-          <AyuBadge v-if="store.activeProfile" tone="primary" variant="soft">
-            {{ store.activeProfile.label }}
-          </AyuBadge>
+    <!-- Section 2: Quick Benchmark Bar -->
+    <AyuCard variant="panel" padding="md">
+      <div class="gbs-quick-bar">
+        <div class="gbs-quick-bar__select">
+          <AyuSelect
+            v-model="store.selectedPresetId"
+            :options="presetOptions"
+            mode="native"
+            aria-label="Select benchmark preset"
+          />
         </div>
-        <AyuDataList :items="profileDataItems" orientation="horizontal" size="2" />
-      </AyuCard>
+        <AyuSwitch v-model="quickDryRun" label="Dry-Run" />
+        <AyuButton
+          variant="primary"
+          :disabled="store.isRunActive || !store.activeProfile"
+          @click="launchPreset(store.selectedPresetId)"
+        >
+          <AyuIcon name="terminal" size="sm" />
+          Run Benchmark
+        </AyuButton>
+      </div>
+    </AyuCard>
 
-      <!-- Workload Queue Readiness -->
-      <AyuCard variant="elevated" padding="lg">
-        <div class="gbs-card-head">
-          <h2 class="gbs-section-title">Workload Queue Readiness</h2>
-          <AyuButton size="sm" variant="soft" :loading="probing" @click="testEndpoints">
-            <AyuIcon name="rotateCcw" size="sm" />
-            Test Endpoints
-          </AyuButton>
-        </div>
-
-        <div class="gbs-queue-list">
-          <div class="gbs-queue-row">
-            <div class="gbs-stack-sm">
-              <strong>LLM Streaming Suite</strong>
-              <span class="gbs-muted-sm">{{ llmCount }} prompt presets &times; 4-model matrix (OpenAI SSE / Ollama)</span>
-            </div>
-            <div class="gbs-actions">
-              <AyuBadge tone="info" variant="soft" mono>{{ store.settings.ollamaEndpoint }}</AyuBadge>
-              <AyuButton size="sm" variant="ghost" @click="store.setActiveView('suite')">Configure</AyuButton>
-            </div>
-          </div>
-
-          <div class="gbs-queue-row">
-            <div class="gbs-stack-sm">
-              <strong>ComfyUI Generative Engine</strong>
-              <span class="gbs-muted-sm">{{ comfyCount }} modern 16 GB presets (Z-Image, FLUX 3, Krea 2, Qwen 2.1)</span>
-            </div>
-            <div class="gbs-actions">
-              <AyuBadge tone="info" variant="soft" mono>{{ store.settings.comfyuiEndpoint }}</AyuBadge>
-              <AyuButton size="sm" variant="ghost" @click="store.setActiveView('suite')">Inspect</AyuButton>
-            </div>
-          </div>
-
-          <div class="gbs-queue-row">
-            <div class="gbs-stack-sm">
-              <strong>Gaming Telemetry (PresentMon)</strong>
-              <span class="gbs-muted-sm">{{ gamingCount }} titles · Hotkey {{ store.settings.globalHotkey }} &amp; CSV Import</span>
-            </div>
-            <div class="gbs-actions">
-              <AyuBadge :tone="store.elevationStatus?.isWindows ? 'warning' : 'neutral'" variant="soft" mono>
-                {{ store.elevationStatus?.isWindows ? 'WIN ETW' : 'CSV READY' }}
-              </AyuBadge>
-              <AyuButton size="sm" variant="ghost" @click="store.setActiveView('history')">Import</AyuButton>
-            </div>
-          </div>
-        </div>
-
-        <div v-if="store.endpointHealth.length" class="gbs-health-grid">
-          <div v-for="ep in store.endpointHealth" :key="ep.endpointUrl" class="gbs-health-item">
-            <AyuBadge :tone="ep.reachable ? 'success' : 'warning'" variant="soft" dot>
-              {{ ep.serviceType.toUpperCase() }}
-            </AyuBadge>
-            <span class="gbs-muted-sm">{{ ep.details }}</span>
-          </div>
-        </div>
-      </AyuCard>
-    </div>
-
-    <!-- Pre-Swap Execution Checklist (PRD §11.2) -->
+    <!-- Section 3: Active Card Performance Scoreboard -->
     <AyuCard variant="elevated" padding="lg">
       <div class="gbs-card-head">
         <div class="gbs-stack-sm">
-          <h2 class="gbs-section-title">Pre-Swap Execution Checklist (PRD §11.2)</h2>
-          <span class="gbs-muted-sm">Persisted locally in SQLite to track RX 6950 XT &rarr; RTX 4080 Super transition.</span>
+          <h2 class="gbs-section-title">Measured Performance</h2>
+          <span class="gbs-muted-sm tabular-nums">
+            {{ scoreboardEntries.length }} preset(s) measured · {{ activeCompletedRuns.length }} completed run(s)
+          </span>
         </div>
-        <AyuBadge :tone="checklistDone === store.preswapSteps.length ? 'success' : 'primary'" variant="soft" mono>
-          {{ checklistDone }}/{{ store.preswapSteps.length }} DONE
-        </AyuBadge>
+        <div v-if="store.activeProfile" class="gbs-actions">
+          <AyuButton size="sm" variant="ghost" @click="handleExport('csv')">CSV</AyuButton>
+          <AyuButton size="sm" variant="ghost" @click="handleExport('markdown')">MD</AyuButton>
+          <AyuButton size="sm" variant="ghost" @click="handleExport('json')">JSON</AyuButton>
+        </div>
       </div>
 
-      <AyuProgress :value="checklistDone" :max="Math.max(1, store.preswapSteps.length)" tone="primary" />
-
-      <div class="gbs-checklist">
-        <div v-for="step in store.preswapSteps" :key="step.id" class="gbs-check-row">
-          <AyuCheckbox
-            :model-value="step.completed"
-            :label="`${step.id}. ${step.title}`"
-            @update:model-value="(v) => store.togglePreswapStep(step.id, v)"
-          />
-          <span class="gbs-check-desc">{{ step.description }}</span>
+      <div class="gbs-domain-strip">
+        <div class="gbs-domain-cell">
+          <span class="gbs-eyebrow">LLM Decode</span>
+          <strong class="gbs-domain-val tabular-nums">
+            {{ domainSummary.llm.primary != null ? `${domainSummary.llm.primary.toFixed(1)} tok/s` : '—' }}
+          </strong>
+          <span class="gbs-muted-sm tabular-nums">
+            {{ domainSummary.llm.eff != null ? `${domainSummary.llm.eff.toFixed(2)} tok/s/W` : 'No runs' }}
+          </span>
         </div>
+        <div class="gbs-domain-cell">
+          <span class="gbs-eyebrow">Generative</span>
+          <strong class="gbs-domain-val tabular-nums">
+            {{ domainSummary.comfy.primary != null ? `${domainSummary.comfy.primary.toFixed(1)} s` : '—' }}
+          </strong>
+          <span class="gbs-muted-sm tabular-nums">
+            {{ domainSummary.comfy.eff != null ? `${domainSummary.comfy.eff.toFixed(2)} img/Wh` : 'No runs' }}
+          </span>
+        </div>
+        <div class="gbs-domain-cell">
+          <span class="gbs-eyebrow">Gaming</span>
+          <strong class="gbs-domain-val tabular-nums">
+            {{ domainSummary.gaming.primary != null ? `${domainSummary.gaming.primary.toFixed(1)} FPS` : '—' }}
+          </strong>
+          <span class="gbs-muted-sm tabular-nums">
+            {{ domainSummary.gaming.eff != null ? `${domainSummary.gaming.eff.toFixed(2)} FPS/W` : 'No runs' }}
+          </span>
+        </div>
+      </div>
+
+      <div v-if="scoreboardRows.length" class="gbs-table-region" tabindex="0" role="region" aria-label="Active card measured results">
+        <AyuTable :columns="scoreboardCols" :rows="scoreboardRows" compact striped>
+          <template #cell-cv="{ row, value }">
+            <AyuBadge :tone="row.unstable ? 'warning' : 'success'" variant="soft" mono>
+              {{ value }}
+            </AyuBadge>
+          </template>
+          <template #cell-action="{ row }">
+            <AyuButton size="sm" variant="soft" @click="launchPreset(String(row.presetId))">
+              Run
+            </AyuButton>
+          </template>
+        </AyuTable>
+      </div>
+      <div v-else class="gbs-empty-state">
+        <p class="gbs-muted-sm">
+          No benchmarks recorded for <strong>{{ store.activeProfile?.label }}</strong> yet.
+        </p>
+        <AyuButton size="sm" variant="primary" @click="launchPreset(store.selectedPresetId)">
+          Run Selected Preset
+        </AyuButton>
+      </div>
+    </AyuCard>
+
+    <!-- Section 4: Active System Record -->
+    <AyuCard variant="elevated" padding="lg">
+      <div class="gbs-card-head">
+        <h2 class="gbs-section-title">Active System Record</h2>
+        <AyuButton size="sm" variant="ghost" @click="store.setActiveView('catalog')">
+          Hardware Catalog
+        </AyuButton>
+      </div>
+      <dl class="gbs-spec-grid">
+        <div v-for="item in systemSpecs" :key="item.key" class="gbs-spec-row">
+          <dt class="gbs-spec-key">{{ item.key }}</dt>
+          <dd class="gbs-spec-val" :title="item.val">{{ item.val }}</dd>
+        </div>
+      </dl>
+    </AyuCard>
+
+    <!-- Compact Local Services Strip -->
+    <AyuCard variant="panel" padding="md">
+      <div class="gbs-endpoints-strip">
+        <div class="gbs-endpoints-items">
+          <div v-for="ep in endpointStrip" :key="ep.key" class="gbs-ep-chip">
+            <AyuBadge
+              :tone="healthFor(ep.url)?.reachable ? 'success' : 'neutral'"
+              variant="soft"
+              dot
+              mono
+            >
+              {{ ep.label }}
+            </AyuBadge>
+            <span class="gbs-ep-url">{{ ep.url }}</span>
+          </div>
+        </div>
+        <AyuButton size="sm" variant="soft" :loading="probing" @click="testEndpoints">
+          <AyuIcon name="rotateCcw" size="sm" />
+          Probe Endpoints
+        </AyuButton>
       </div>
     </AyuCard>
   </section>
@@ -333,57 +468,82 @@ function openEditActiveProfile() {
   color: var(--text-muted);
 }
 
-.gbs-queue-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.gbs-queue-row {
+.gbs-quick-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-3);
+}
+
+.gbs-quick-bar__select {
+  flex: 1 1 320px;
+  min-width: 240px;
+}
+
+.gbs-domain-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+@media (max-width: 680px) {
+  .gbs-domain-strip {
+    grid-template-columns: 1fr;
+  }
+}
+
+.gbs-domain-cell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
   padding: var(--space-3);
   border-radius: var(--radius-panel);
   background-color: var(--bg-panel);
   border: var(--border-width-thin) solid var(--border-default);
 }
 
-.gbs-health-grid {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding-top: var(--space-2);
-  border-top: var(--border-width-thin) solid var(--border-default);
+.gbs-domain-val {
+  font-family: var(--font-code);
+  font-size: var(--text-title-md);
+  color: var(--text-strong);
 }
 
-.gbs-health-item {
+.gbs-empty-state {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius-panel);
+  background-color: var(--bg-panel);
+  border: var(--border-width-thin) dashed var(--border-default);
+}
+
+.gbs-endpoints-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.gbs-endpoints-items {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.gbs-ep-chip {
+  display: inline-flex;
   align-items: center;
   gap: var(--space-2);
 }
 
-.gbs-checklist {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.gbs-check-row {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-0-5);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-panel);
-  background-color: var(--bg-panel);
-  border: var(--border-width-thin) solid var(--border-default);
-}
-
-.gbs-check-desc {
-  padding-inline-start: 28px;
-  font-size: var(--text-body-sm);
+.gbs-ep-url {
+  font-family: var(--font-code);
+  font-size: 11px;
   color: var(--text-muted);
 }
 </style>

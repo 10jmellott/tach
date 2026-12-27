@@ -22,33 +22,35 @@ function collectFiles(dir: string, exts: string[]): string[] {
   return results
 }
 
-describe('GPU Bench Studio UI & Design System Contracts', () => {
+describe('Tach UI & Design System Contracts', () => {
   beforeEach(() => {
     window.localStorage.clear()
     setActiveView('dashboard')
     useBenchStore().catalogTab = 'builder'
   })
 
-  it('mounts AppShell, renders Dashboard, and switches across all 7 views with title updates', async () => {
+  it('mounts Tach AppShell, renders active-card Overview, and switches across all 7 views with Tach titles', async () => {
     const wrapper = mount(App)
     await flushPromises()
 
-    expect(wrapper.text()).toContain('GPU Bench Studio')
-    expect(wrapper.text()).toContain('Hardware Profile Dashboard')
-    expect(document.title).toBe('Dashboard | GPU Bench Studio')
+    expect(wrapper.text()).toContain('Tach')
+    expect(wrapper.text()).toContain('Measured Performance')
+    expect(wrapper.text()).toContain('Run Benchmark')
+    expect(wrapper.text()).not.toContain('Pre-Swap Execution Checklist')
+    expect(document.title).toBe('Overview | Tach')
 
     const navTargets: Array<{ label: string; heading: string; title: string }> = [
-      { label: 'Hardware Catalog', heading: 'Hardware Catalog & Profile Builder', title: 'Hardware Catalog | GPU Bench Studio' },
-      { label: 'Suite Builder', heading: 'Suite Builder & Locked Presets', title: 'Suite Builder | GPU Bench Studio' },
-      { label: 'Live Monitor', heading: 'Live Execution Monitor', title: 'Live Monitor | GPU Bench Studio' },
-      { label: 'A/B Studio', heading: 'A/B Comparison Studio', title: 'A/B Studio | GPU Bench Studio' },
-      { label: 'Run History', heading: 'Historical Archive & Artifact Explorer', title: 'Run History | GPU Bench Studio' },
-      { label: 'Settings', heading: 'System Settings & Diagnostics', title: 'Settings | GPU Bench Studio' },
-      { label: 'Dashboard', heading: 'Hardware Profile Dashboard', title: 'Dashboard | GPU Bench Studio' },
+      { label: 'Run', heading: 'Benchmark Runner', title: 'Run | Tach' },
+      { label: 'Suites', heading: 'Benchmark Suites', title: 'Suites | Tach' },
+      { label: 'Results', heading: 'Results & Run History', title: 'Results | Tach' },
+      { label: 'Hardware', heading: 'Hardware Catalog & Profiles', title: 'Hardware | Tach' },
+      { label: 'Compare', heading: 'Compare Profiles', title: 'Compare | Tach' },
+      { label: 'Settings', heading: 'Settings', title: 'Settings | Tach' },
+      { label: 'Overview', heading: 'Measured Performance', title: 'Overview | Tach' },
     ]
 
     for (const target of navTargets) {
-      const btn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().includes(target.label))
+      const btn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().trim().startsWith(target.label))
       expect(btn, `Missing sidebar nav button for ${target.label}`).toBeTruthy()
       await btn!.trigger('click')
       await flushPromises()
@@ -57,12 +59,12 @@ describe('GPU Bench Studio UI & Design System Contracts', () => {
     }
   })
 
-  it('loads seeded hardware catalog counts, filters GPUs by vendor, and detects socket mismatch', async () => {
+  it('loads seeded hardware catalog counts, filters GPUs by vendor, detects socket mismatch, and shows new profile on Overview', async () => {
     const wrapper = mount(App)
     await flushPromises()
 
-    const catBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().includes('Hardware Catalog'))
-    await catBtn!.trigger('click')
+    const hwBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().includes('Hardware'))
+    await hwBtn!.trigger('click')
     await flushPromises()
 
     // Check KPI summary cards meet comprehensive catalog floors
@@ -73,7 +75,7 @@ describe('GPU Bench Studio UI & Design System Contracts', () => {
     expect(kpiValues[3]).toBeGreaterThanOrEqual(25)
 
     // Switch to GPUs tab and filter to Intel (scoped to GPUs tabpanel since AyuTabs uses v-show)
-    const gpuTab = wrapper.findAll('[role="tab"]').find((el) => el.text().includes('GPUs ('))
+    const gpuTab = wrapper.findAll('[role="tab"]').find((el) => el.text().trim().startsWith('GPUs'))
     expect(gpuTab).toBeTruthy()
     await gpuTab!.trigger('click')
     await flushPromises()
@@ -91,9 +93,7 @@ describe('GPU Bench Studio UI & Design System Contracts', () => {
     // Click Build Profile on Intel Arc B580 row -> auto-fills Profile Builder
     const arcRow = gpuPanel.findAll('tr').find((tr) => tr.text().includes('Intel Arc B580'))
     expect(arcRow).toBeTruthy()
-    const buildBtn = arcRow!.find('button')
-    expect(buildBtn.exists()).toBe(true)
-    await buildBtn.trigger('click')
+    await arcRow!.find('button').trigger('click')
     await flushPromises()
 
     const builderPanel = wrapper.find('[id$="-panel-builder"]')
@@ -107,15 +107,16 @@ describe('GPU Bench Studio UI & Design System Contracts', () => {
     await flushPromises()
     expect(builderPanel.text()).toContain('CPU / Chipset Socket Mismatch')
 
-    // Save the profile with auto-filled GPU specs and verify it appears on Dashboard
+    // Save the profile with auto-filled GPU specs and verify Overview shows it with empty-run state
     await builderPanel.find('form').trigger('submit')
     await flushPromises()
 
-    const dashBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().includes('Dashboard'))
-    await dashBtn!.trigger('click')
+    const overviewBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().includes('Overview'))
+    await overviewBtn!.trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('Intel')
     expect(wrapper.text()).toContain('Battlemage')
+    expect(wrapper.text()).toContain('No benchmarks recorded')
   })
 
   it('switches tri-mode Ayu appearance across light, mirage, and dark', async () => {
@@ -138,11 +139,11 @@ describe('GPU Bench Studio UI & Design System Contracts', () => {
     }
   })
 
-  it('shows locked presets in Suite Builder as read-only inspect actions', async () => {
+  it('shows locked presets in Suites as read-only inspect actions', async () => {
     const wrapper = mount(App)
     await flushPromises()
 
-    const suiteBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().includes('Suite Builder'))
+    const suiteBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().includes('Suites'))
     await suiteBtn!.trigger('click')
     await flushPromises()
 
@@ -151,23 +152,26 @@ describe('GPU Bench Studio UI & Design System Contracts', () => {
     expect(wrapper.text()).toContain('LOCKED')
   })
 
-  it('renders A/B Studio speedup deltas, Platform Parity Matrix, and ImageDiffSlider', async () => {
+  it('renders Compare Parity Matrix, Swap Checklist tab, and ImageDiffSlider', async () => {
     const wrapper = mount(App)
     await flushPromises()
 
-    const compareBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().includes('A/B Studio'))
+    const compareBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().includes('Compare'))
     await compareBtn!.trigger('click')
     await flushPromises()
 
     expect(wrapper.text()).toContain('Hardware & Platform Parity Matrix')
-    expect(wrapper.text()).toContain('LLM Decode Speedup')
-    expect(wrapper.text()).toContain('ComfyUI Speedup')
-    expect(wrapper.text()).toContain('Gaming Avg Speedup')
+
+    const checklistTab = wrapper.findAll('[role="tab"]').find((el) => el.text().includes('Swap Checklist'))
+    expect(checklistTab).toBeTruthy()
+    await checklistTab!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('GPU Swap Checklist')
 
     const diffWrapper = mount(ImageDiffSlider, {
       props: {
-        baselineLabel: 'Card A — RX 6950 XT',
-        challengerLabel: 'Card B — RTX 4080 Super',
+        baselineLabel: 'Radeon RX 6950 XT',
+        challengerLabel: 'GeForce RTX 4080 Super',
       },
     })
     const slider = diffWrapper.find('input[type="range"]')
@@ -179,7 +183,7 @@ describe('GPU Bench Studio UI & Design System Contracts', () => {
   it('enforces Ayu Radix invariants: zero raw hex literals and zero external CDN URLs in src/', () => {
     const srcDir = resolve(process.cwd(), 'src')
     const files = collectFiles(srcDir, ['.vue', '.css'])
-    expect(files.length).toBeGreaterThan(7)
+    expect(files.length).toBeGreaterThan(8)
 
     const hexRegex = /#[0-9a-fA-F]{3,8}\b/g
     const externalFontRegex = /fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net|unpkg\.com/i

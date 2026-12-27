@@ -36,11 +36,11 @@ const memEccOnly = ref(false)
 
 const tabs = computed<TabItem[]>(() => [
   { id: 'builder', label: 'Profile Builder', icon: 'edit' },
-  { id: 'gpus', label: `GPUs (${store.catalog?.gpus.length ?? 0})`, icon: 'desktop' },
-  { id: 'cpus', label: `CPUs (${store.catalog?.cpus.length ?? 0})`, icon: 'code' },
-  { id: 'chipsets', label: `Chipsets (${store.catalog?.chipsets.length ?? 0})`, icon: 'layers' },
-  { id: 'memory', label: `Memory Kits (${store.catalog?.memoryKits.length ?? 0})`, icon: 'grid' },
-  { id: 'platform', label: 'Platform Presets', icon: 'settings' },
+  { id: 'gpus', label: 'GPUs', icon: 'desktop', badge: store.catalog?.gpus.length ?? 0 },
+  { id: 'cpus', label: 'CPUs', icon: 'code', badge: store.catalog?.cpus.length ?? 0 },
+  { id: 'chipsets', label: 'Chipsets', icon: 'layers', badge: store.catalog?.chipsets.length ?? 0 },
+  { id: 'memory', label: 'Memory', icon: 'grid', badge: store.catalog?.memoryKits.length ?? 0 },
+  { id: 'platform', label: 'Platform', icon: 'settings' },
 ])
 
 function vendorTone(vendor: string) {
@@ -294,16 +294,12 @@ const cpuVendorSummary = computed(() => {
   <section class="gbs-stack">
     <div class="gbs-page-head">
       <div class="gbs-page-title-group">
-        <h1 class="gbs-page-title">Hardware Catalog &amp; Profile Builder</h1>
+        <h1 class="gbs-page-title">Hardware Catalog &amp; Profiles</h1>
         <p class="gbs-page-subtitle">
-          Comprehensive local catalog (v{{ store.catalog?.version ?? '1.0.0' }}) for GPUs, CPUs, motherboard chipsets, memory kits, and full platform test records.
+          Configure test rigs from the embedded GPU, CPU, chipset, and memory catalog.
         </p>
       </div>
       <div class="gbs-actions">
-        <AyuButton variant="secondary" @click="store.setActiveView('dashboard')">
-          <AyuIcon name="dashboard" size="sm" />
-          Back to Dashboard
-        </AyuButton>
         <AyuButton variant="primary" @click="store.openProfileBuilder({ mode: 'create', editingProfileId: null })">
           <AyuIcon name="edit" size="sm" />
           New Blank Profile

@@ -5,7 +5,9 @@ import {
   AyuButton,
   AyuCallout,
   AyuCard,
+  AyuCheckbox,
   AyuIcon,
+  AyuProgress,
   AyuSelect,
   AyuTable,
   AyuTabs,
@@ -18,6 +20,7 @@ import ComparisonBarChart from '@/components/ComparisonBarChart.vue'
 import ImageDiffSlider from '@/components/ImageDiffSlider.vue'
 import TelemetryChart from '@/components/TelemetryChart.vue'
 import type { ExportFormat } from '@/types/bench'
+import { downloadTextFile } from '@/utils/profileExport'
 
 const store = useBenchStore()
 const toast = useToast()
@@ -28,20 +31,28 @@ const profileOptions = computed(() =>
   store.profiles.map((p) => ({ value: p.id, label: p.label }))
 )
 
-const tabs: TabItem[] = [
+const tabs = computed<TabItem[]>(() => [
   { id: 'overview', label: 'Overview & Charts', icon: 'dashboard' },
-  { id: 'context', label: 'Context Scaling & Telemetry', icon: 'tune' },
-  { id: 'diff', label: 'ComfyUI Visual Diff', icon: 'aspectRatio' },
-]
+  { id: 'context', label: 'Telemetry & Context', icon: 'tune' },
+  { id: 'diff', label: 'Visual Diff', icon: 'aspectRatio' },
+  {
+    id: 'checklist',
+    label: 'Swap Checklist',
+    icon: 'check',
+    badge: store.preswapSteps.length ? `${checklistDone.value}/${store.preswapSteps.length}` : undefined,
+  },
+])
+
+const checklistDone = computed(() => store.preswapSteps.filter((s) => s.completed).length)
 
 const cols: TableColumn[] = [
   { key: 'presetId', label: 'Preset', mono: true },
   { key: 'moduleType', label: 'Module', mono: true },
-  { key: 'cardA', label: 'Card A', mono: true },
-  { key: 'cardB', label: 'Card B', mono: true },
+  { key: 'baseline', label: 'Baseline', mono: true },
+  { key: 'comparison', label: 'Comparison', mono: true },
   { key: 'speedup', label: 'Speedup', mono: true },
-  { key: 'efficiency', label: 'Efficiency Δ%', mono: true },
-  { key: 'stability', label: 'Stability (CV%)' },
+  { key: 'efficiency', label: 'Eff Δ%', mono: true },
+  { key: 'stability', label: 'CV%' },
   { key: 'backends', label: 'Backends' },
 ]
 
@@ -49,14 +60,12 @@ const tableRows = computed(() =>
   (store.comparisonReport?.rows ?? []).map((r) => ({
     id: r.presetId,
     presetId: r.presetId,
-    moduleType: r.moduleType.toUpperCase(),
-    cardA: `${r.baselineMedian.toFixed(1)} ${r.unit}`,
-    cardB: `${r.challengerMedian.toFixed(1)} ${r.unit}`,
+    moduleType: r.moduleType === 'comfyui' ? 'IMG' : r.moduleType.toUpperCase(),
+    baseline: `${r.baselineMedian.toFixed(1)} ${r.unit}`,
+    comparison: `${r.challengerMedian.toFixed(1)} ${r.unit}`,
     speedup: `${r.speedup.toFixed(2)}x`,
     efficiency: `${r.efficiencyDeltaPct >= 0 ? '+' : ''}${r.efficiencyDeltaPct.toFixed(1)}%`,
-    stability: r.unstableFlag
-      ? `CV ${r.baselineCvPct.toFixed(1)}% / ${r.challengerCvPct.toFixed(1)}%`
-      : `CV ${r.baselineCvPct.toFixed(1)}% / ${r.challengerCvPct.toFixed(1)}%`,
+    stability: `${r.baselineCvPct.toFixed(1)}% / ${r.challengerCvPct.toFixed(1)}%`,
     unstableFlag: r.unstableFlag,
     backends: `${r.baselineBackend} → ${r.challengerBackend}`,
   }))
@@ -92,8 +101,8 @@ const parityRows = computed(() => {
   return fields.map((f) => ({
     id: f.spec,
     spec: f.spec,
-    cardA: f.a,
-    cardB: f.b,
+    baseline: f.a,
+    comparison: f.b,
     parity: f.a === f.b ? 'Match' : 'Diff',
     isMatch: f.a === f.b,
   }))
@@ -101,8 +110,8 @@ const parityRows = computed(() => {
 
 const parityCols: TableColumn[] = [
   { key: 'spec', label: 'Hardware / Platform Field' },
-  { key: 'cardA', label: 'Baseline (Card A)' },
-  { key: 'cardB', label: 'Challenger (Card B)' },
+  { key: 'baseline', label: 'Baseline' },
+  { key: 'comparison', label: 'Comparison' },
   { key: 'parity', label: 'Parity' },
 ]
 
@@ -118,8 +127,8 @@ async function loadDemoDataset() {
   try {
     const count = await store.seedDemoData()
     toast.push({
-      title: 'Demo A/B dataset ready',
-      description: `${count} run record(s) available for comparison.`,
+      title: 'Demo comparison dataset ready',
+      description: `${count} run record(s) available.`,
       variant: 'success',
     })
   } finally {
@@ -132,7 +141,7 @@ async function handleExport(format: ExportFormat) {
   if (format === 'markdown' && navigator.clipboard) {
     try {
       await navigator.clipboard.writeText(payload)
-      toast.push({ title: 'Markdown copied', description: 'Summary table copied to clipboard.', variant: 'success' })
+      toast.push({ title: 'Markdown copied', description: 'Comparison table copied to clipboard.', variant: 'success' })
       return
     } catch {
       // Fallback to download below
@@ -141,14 +150,8 @@ async function handleExport(format: ExportFormat) {
   const ext = format === 'markdown' ? 'md' : format
   const mime =
     format === 'html' ? 'text/html' : format === 'csv' ? 'text/csv' : format === 'json' ? 'application/json' : 'text/markdown'
-  const blob = new Blob([payload], { type: mime })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = `gpu-bench-ab-report.${ext}`
-  link.click()
-  URL.revokeObjectURL(url)
-  toast.push({ title: `Exported ${format.toUpperCase()}`, description: `Downloaded gpu-bench-ab-report.${ext}`, variant: 'success' })
+  downloadTextFile(payload, `tach-comparison.${ext}`, mime)
+  toast.push({ title: `Exported ${format.toUpperCase()}`, description: `Downloaded tach-comparison.${ext}`, variant: 'success' })
 }
 </script>
 
@@ -156,18 +159,18 @@ async function handleExport(format: ExportFormat) {
   <section class="gbs-stack">
     <div class="gbs-page-head">
       <div class="gbs-page-title-group">
-        <h1 class="gbs-page-title">A/B Comparison Studio</h1>
+        <h1 class="gbs-page-title">Compare Profiles</h1>
         <p class="gbs-page-subtitle">
-          Side-by-side Card A baseline vs Card B challenger deltas, electro-thermal efficiency multipliers, and image parity diffing.
+          Optional side-by-side comparison between any two recorded hardware profiles.
         </p>
       </div>
       <div class="gbs-actions">
-        <AyuButton size="sm" variant="secondary" @click="handleExport('html')">Export HTML</AyuButton>
-        <AyuButton size="sm" variant="secondary" @click="handleExport('csv')">Export CSV</AyuButton>
-        <AyuButton size="sm" variant="secondary" @click="handleExport('json')">Export JSON</AyuButton>
+        <AyuButton size="sm" variant="secondary" @click="handleExport('html')">HTML</AyuButton>
+        <AyuButton size="sm" variant="secondary" @click="handleExport('csv')">CSV</AyuButton>
+        <AyuButton size="sm" variant="secondary" @click="handleExport('json')">JSON</AyuButton>
         <AyuButton size="sm" variant="primary" @click="handleExport('markdown')">
           <AyuIcon name="copy" size="sm" />
-          Copy Markdown
+          Copy MD
         </AyuButton>
       </div>
     </div>
@@ -178,7 +181,7 @@ async function handleExport(format: ExportFormat) {
         <div class="gbs-pin-select">
           <AyuSelect
             v-model="store.baselineProfileId"
-            label="Baseline (Card A)"
+            label="Baseline"
             :options="profileOptions"
             mode="native"
             @update:model-value="store.refreshComparison()"
@@ -188,7 +191,7 @@ async function handleExport(format: ExportFormat) {
         <div class="gbs-pin-select">
           <AyuSelect
             v-model="store.challengerProfileId"
-            label="Challenger (Card B)"
+            label="Comparison"
             :options="profileOptions"
             mode="native"
             @update:model-value="store.refreshComparison()"
@@ -196,11 +199,11 @@ async function handleExport(format: ExportFormat) {
         </div>
         <AyuButton
           v-if="!store.comparisonReport || store.comparisonReport.rows.length === 0"
-          variant="primary"
+          variant="secondary"
           :loading="seeding"
           @click="loadDemoDataset"
         >
-          Load Demo A/B Dataset
+          Load Demo Dataset
         </AyuButton>
       </div>
     </AyuCard>
@@ -231,60 +234,59 @@ async function handleExport(format: ExportFormat) {
       </div>
     </AyuCard>
 
-    <template v-if="store.comparisonReport && store.comparisonReport.rows.length">
-      <!-- Executive Delta KPIs -->
-      <div class="gbs-grid-4">
-        <AyuCard variant="elevated" padding="md">
-          <div class="gbs-kpi-card">
-            <div class="gbs-kpi-label"><span>LLM Decode Speedup</span></div>
-            <div class="gbs-kpi-value">
-              {{ store.comparisonReport.avgLlmSpeedup != null ? `${store.comparisonReport.avgLlmSpeedup.toFixed(2)}x` : '—' }}
-            </div>
-            <div class="gbs-kpi-meta"><span>Avg across paired presets</span></div>
-          </div>
-        </AyuCard>
-        <AyuCard variant="elevated" padding="md">
-          <div class="gbs-kpi-card">
-            <div class="gbs-kpi-label"><span>ComfyUI Speedup</span></div>
-            <div class="gbs-kpi-value">
-              {{ store.comparisonReport.avgComfySpeedup != null ? `${store.comparisonReport.avgComfySpeedup.toFixed(2)}x` : '—' }}
-            </div>
-            <div class="gbs-kpi-meta"><span>Wall-time reduction factor</span></div>
-          </div>
-        </AyuCard>
-        <AyuCard variant="elevated" padding="md">
-          <div class="gbs-kpi-card">
-            <div class="gbs-kpi-label"><span>Gaming Avg Speedup</span></div>
-            <div class="gbs-kpi-value">
-              {{ store.comparisonReport.avgGamingSpeedup != null ? `${store.comparisonReport.avgGamingSpeedup.toFixed(2)}x` : '—' }}
-            </div>
-            <div class="gbs-kpi-meta"><span>4K &amp; 1440p evaluation matrix</span></div>
-          </div>
-        </AyuCard>
-        <AyuCard variant="elevated" padding="md">
-          <div class="gbs-kpi-card">
-            <div class="gbs-kpi-label"><span>Avg Efficiency Delta</span></div>
-            <div class="gbs-kpi-value">
-              {{ store.comparisonReport.avgEfficiencyDeltaPct != null ? `${store.comparisonReport.avgEfficiencyDeltaPct >= 0 ? '+' : ''}${store.comparisonReport.avgEfficiencyDeltaPct.toFixed(1)}%` : '—' }}
-            </div>
-            <div class="gbs-kpi-meta"><span>tok/s/W · img/Wh · FPS/W</span></div>
-          </div>
-        </AyuCard>
-      </div>
-
-      <AyuTabs v-model="subTab" :tabs="tabs" aria-label="A/B comparison views">
-        <template #overview>
-          <div class="gbs-stack">
-            <AyuCard variant="elevated" padding="lg">
-              <ComparisonBarChart
-                :rows="store.comparisonReport.rows"
-                :baseline-label="store.comparisonReport.baselineProfile.label"
-                :challenger-label="store.comparisonReport.challengerProfile.label"
-              />
+    <AyuTabs v-model="subTab" :tabs="tabs" aria-label="Comparison views">
+      <template #overview>
+        <div v-if="store.comparisonReport && store.comparisonReport.rows.length" class="gbs-stack">
+          <div class="gbs-grid-4">
+            <AyuCard variant="elevated" padding="md">
+              <div class="gbs-kpi-card">
+                <div class="gbs-kpi-label"><span>LLM Decode Speedup</span></div>
+                <div class="gbs-kpi-value">
+                  {{ store.comparisonReport.avgLlmSpeedup != null ? `${store.comparisonReport.avgLlmSpeedup.toFixed(2)}x` : '—' }}
+                </div>
+                <div class="gbs-kpi-meta"><span>Avg across paired presets</span></div>
+              </div>
             </AyuCard>
+            <AyuCard variant="elevated" padding="md">
+              <div class="gbs-kpi-card">
+                <div class="gbs-kpi-label"><span>ComfyUI Speedup</span></div>
+                <div class="gbs-kpi-value">
+                  {{ store.comparisonReport.avgComfySpeedup != null ? `${store.comparisonReport.avgComfySpeedup.toFixed(2)}x` : '—' }}
+                </div>
+                <div class="gbs-kpi-meta"><span>Wall-time reduction</span></div>
+              </div>
+            </AyuCard>
+            <AyuCard variant="elevated" padding="md">
+              <div class="gbs-kpi-card">
+                <div class="gbs-kpi-label"><span>Gaming Avg Speedup</span></div>
+                <div class="gbs-kpi-value">
+                  {{ store.comparisonReport.avgGamingSpeedup != null ? `${store.comparisonReport.avgGamingSpeedup.toFixed(2)}x` : '—' }}
+                </div>
+                <div class="gbs-kpi-meta"><span>Matched titles</span></div>
+              </div>
+            </AyuCard>
+            <AyuCard variant="elevated" padding="md">
+              <div class="gbs-kpi-card">
+                <div class="gbs-kpi-label"><span>Avg Efficiency Delta</span></div>
+                <div class="gbs-kpi-value">
+                  {{ store.comparisonReport.avgEfficiencyDeltaPct != null ? `${store.comparisonReport.avgEfficiencyDeltaPct >= 0 ? '+' : ''}${store.comparisonReport.avgEfficiencyDeltaPct.toFixed(1)}%` : '—' }}
+                </div>
+                <div class="gbs-kpi-meta"><span>tok/s/W · img/Wh · FPS/W</span></div>
+              </div>
+            </AyuCard>
+          </div>
 
-            <AyuCard variant="elevated" padding="lg">
-              <h2 class="gbs-section-title">Paired Preset Matrix</h2>
+          <AyuCard variant="elevated" padding="lg">
+            <ComparisonBarChart
+              :rows="store.comparisonReport.rows"
+              :baseline-label="store.comparisonReport.baselineProfile.label"
+              :challenger-label="store.comparisonReport.challengerProfile.label"
+            />
+          </AyuCard>
+
+          <AyuCard variant="elevated" padding="lg">
+            <h2 class="gbs-section-title">Paired Preset Matrix</h2>
+            <div class="gbs-table-region" tabindex="0" role="region" aria-label="Paired preset comparison matrix">
               <AyuTable :columns="cols" :rows="tableRows" compact striped>
                 <template #cell-speedup="{ value }">
                   <AyuBadge tone="success" variant="soft" mono>{{ value }}</AyuBadge>
@@ -295,57 +297,81 @@ async function handleExport(format: ExportFormat) {
                   </AyuBadge>
                 </template>
               </AyuTable>
-            </AyuCard>
-          </div>
-        </template>
-
-        <template #context>
-          <div class="gbs-stack">
-            <AyuCard variant="elevated" padding="lg">
-              <h2 class="gbs-section-title">LLM Context Scaling Curve (TTFT: 100 &rarr; 8,192 Tokens)</h2>
-              <div class="gbs-context-grid">
-                <div v-for="pt in contextCurve" :key="pt.tokens" class="gbs-context-row">
-                  <span class="gbs-context-tok">{{ pt.tokens.toLocaleString() }} tok</span>
-                  <div class="gbs-context-bars">
-                    <div class="gbs-ctx-bar gbs-ctx-bar--a" :style="{ width: `${Math.max(4, (pt.aTtft / 1700) * 100)}%` }" />
-                    <div class="gbs-ctx-bar gbs-ctx-bar--b" :style="{ width: `${Math.max(4, (pt.bTtft / 1700) * 100)}%` }" />
-                  </div>
-                  <span class="gbs-context-val tabular-nums">{{ pt.aTtft }}ms vs {{ pt.bTtft }}ms</span>
-                </div>
-              </div>
-            </AyuCard>
-
-            <AyuCard variant="elevated" padding="lg">
-              <TelemetryChart :samples="store.telemetryHistory.slice(-60)" title="Overlaid Electro-Thermal Telemetry Snapshot" />
-            </AyuCard>
-          </div>
-        </template>
-
-        <template #diff>
-          <AyuCard variant="elevated" padding="lg">
-            <ImageDiffSlider
-              :baseline-label="store.comparisonReport.baselineProfile.label"
-              :challenger-label="store.comparisonReport.challengerProfile.label"
-              :ssim-score="0.946"
-            />
+            </div>
           </AyuCard>
-        </template>
-      </AyuTabs>
-    </template>
-
-    <AyuCard v-else variant="elevated" padding="lg">
-      <div class="gbs-stack">
-        <h2 class="gbs-section-title">No paired runs yet</h2>
-        <p class="gbs-page-subtitle">
-          Execute identical presets on Card A and Card B, or load the paired demo dataset to inspect deltas and exports immediately.
-        </p>
-        <div>
-          <AyuButton variant="primary" :loading="seeding" @click="loadDemoDataset">
-            Load Demo A/B Dataset
-          </AyuButton>
         </div>
-      </div>
-    </AyuCard>
+
+        <AyuCard v-else variant="elevated" padding="lg">
+          <div class="gbs-stack">
+            <h2 class="gbs-section-title">No shared presets between selected profiles</h2>
+            <p class="gbs-page-subtitle">
+              Run matching presets on both profiles from Overview or Run, or load the paired demo dataset.
+            </p>
+            <div class="gbs-actions">
+              <AyuButton variant="primary" @click="store.setActiveView('monitor')">Go to Run</AyuButton>
+              <AyuButton variant="secondary" :loading="seeding" @click="loadDemoDataset">Load Demo Dataset</AyuButton>
+            </div>
+          </div>
+        </AyuCard>
+      </template>
+
+      <template #context>
+        <div class="gbs-stack">
+          <AyuCard variant="elevated" padding="lg">
+            <h2 class="gbs-section-title">LLM Context Scaling Reference (TTFT: 100 &rarr; 8,192 Tokens)</h2>
+            <div class="gbs-context-grid">
+              <div v-for="pt in contextCurve" :key="pt.tokens" class="gbs-context-row">
+                <span class="gbs-context-tok">{{ pt.tokens.toLocaleString() }} tok</span>
+                <div class="gbs-context-bars">
+                  <div class="gbs-ctx-bar gbs-ctx-bar--a" :style="{ width: `${Math.max(4, (pt.aTtft / 1700) * 100)}%` }" />
+                  <div class="gbs-ctx-bar gbs-ctx-bar--b" :style="{ width: `${Math.max(4, (pt.bTtft / 1700) * 100)}%` }" />
+                </div>
+                <span class="gbs-context-val tabular-nums">{{ pt.aTtft }}ms vs {{ pt.bTtft }}ms</span>
+              </div>
+            </div>
+          </AyuCard>
+
+          <AyuCard variant="elevated" padding="lg">
+            <TelemetryChart :samples="store.telemetryHistory.slice(-60)" title="Overlaid Electro-Thermal Telemetry Snapshot" />
+          </AyuCard>
+        </div>
+      </template>
+
+      <template #diff>
+        <AyuCard variant="elevated" padding="lg">
+          <ImageDiffSlider
+            :baseline-label="store.comparisonReport?.baselineProfile.label ?? 'Baseline'"
+            :challenger-label="store.comparisonReport?.challengerProfile.label ?? 'Comparison'"
+            :ssim-score="0.946"
+          />
+        </AyuCard>
+      </template>
+
+      <template #checklist>
+        <AyuCard variant="elevated" padding="lg">
+          <div class="gbs-card-head">
+            <div class="gbs-stack-sm">
+              <h2 class="gbs-section-title">GPU Swap Checklist</h2>
+              <span class="gbs-muted-sm">Persisted locally in SQLite to track clean hardware transitions.</span>
+            </div>
+            <AyuBadge :tone="checklistDone === store.preswapSteps.length ? 'success' : 'primary'" variant="soft" mono>
+              {{ checklistDone }}/{{ store.preswapSteps.length }} DONE
+            </AyuBadge>
+          </div>
+          <AyuProgress :value="checklistDone" :max="Math.max(1, store.preswapSteps.length)" tone="primary" />
+          <div class="gbs-checklist">
+            <div v-for="step in store.preswapSteps" :key="step.id" class="gbs-check-row">
+              <AyuCheckbox
+                :model-value="step.completed"
+                :label="`${step.id}. ${step.title}`"
+                @update:model-value="(v) => store.togglePreswapStep(step.id, v)"
+              />
+              <span class="gbs-check-desc">{{ step.description }}</span>
+            </div>
+          </div>
+        </AyuCard>
+      </template>
+    </AyuTabs>
   </section>
 </template>
 
@@ -402,5 +428,32 @@ async function handleExport(format: ExportFormat) {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+}
+
+.gbs-muted-sm {
+  font-size: var(--text-body-sm);
+  color: var(--text-muted);
+}
+
+.gbs-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.gbs-check-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-panel);
+  background-color: var(--bg-panel);
+  border: var(--border-width-thin) solid var(--border-default);
+}
+
+.gbs-check-desc {
+  padding-inline-start: 28px;
+  font-size: var(--text-body-sm);
+  color: var(--text-muted);
 }
 </style>

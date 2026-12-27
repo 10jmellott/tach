@@ -33,7 +33,7 @@ pub fn run() {
 
             let db = Arc::new(
                 Database::open(db_path, artifacts_dir)
-                    .expect("failed to initialize GPU Bench Studio SQLite database"),
+                    .expect("failed to initialize Tach SQLite database"),
             );
             let abort_flag = Arc::new(AtomicBool::new(false));
             let telemetry = Arc::new(TelemetryShared::new());
@@ -77,5 +77,5 @@ pub fn run() {
             commands::get_db_diagnostics,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running GPU Bench Studio");
+        .expect("error while running Tach");
 }

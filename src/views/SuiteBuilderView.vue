@@ -174,9 +174,9 @@ async function pingEndpoint() {
   <section class="gbs-stack">
     <div class="gbs-page-head">
       <div class="gbs-page-title-group">
-        <h1 class="gbs-page-title">Suite Builder &amp; Locked Presets</h1>
+        <h1 class="gbs-page-title">Benchmark Suites</h1>
         <p class="gbs-page-subtitle">
-          Strict versioned prompts, seeds, workflows, and graphics configs. Presets lock read-only once baseline runs reference them.
+          Versioned deterministic workloads across LLM inference, image generation, and gaming.
         </p>
       </div>
       <div class="gbs-actions">
@@ -191,7 +191,7 @@ async function pingEndpoint() {
           <AyuCard variant="elevated" padding="lg">
             <div class="gbs-card-head">
               <h2 class="gbs-section-title">Local Endpoint Probe</h2>
-              <AyuBadge tone="success" variant="soft">Loopback / LAN Only</AyuBadge>
+              <AyuBadge tone="success" variant="soft">Local Only</AyuBadge>
             </div>
             <div class="gbs-probe-bar">
               <AyuSelect
@@ -215,12 +215,12 @@ async function pingEndpoint() {
           </AyuCard>
 
           <AyuCard variant="elevated" padding="lg">
-            <h2 class="gbs-section-title">Locked Model &amp; Quantization Matrix (16 GB VRAM + 32 GB RAM)</h2>
+            <h2 class="gbs-section-title">Reference LLM Model &amp; Quantization Matrix</h2>
             <AyuTable :columns="modelMatrixCols" :rows="modelMatrixRows" compact striped />
           </AyuCard>
 
           <AyuCard variant="elevated" padding="lg">
-            <h2 class="gbs-section-title">Standard Prompt Suite (5 Presets)</h2>
+            <h2 class="gbs-section-title">Prompt Suite ({{ llmPresets.length }} Presets)</h2>
             <AyuTable :columns="presetCols" :rows="llmRows" compact>
               <template #cell-isLocked="{ value }">
                 <AyuBadge :tone="value ? 'warning' : 'success'" variant="soft" mono>
@@ -244,15 +244,24 @@ async function pingEndpoint() {
 
       <template #comfyui>
         <div class="gbs-stack">
-          <AyuCallout tone="warning" title="Hardware Precision Parity (RDNA 2 vs Ada Lovelace)">
-            The <strong>RX 6950 XT</strong> (RDNA 2) lacks native hardware FP8 Tensor Cores found on the
-            <strong>RTX 4080 Super</strong> (Ada Lovelace). The harness logs checkpoint SHA-256 hashes and flags
-            BF16/FP16 fallback or CPU text-encoder offloading so speedups are properly contextualized.
+          <AyuCallout
+            v-if="store.activeProfile"
+            :tone="store.activeProfile.gpuFp8Native ? 'success' : 'warning'"
+            title="Active GPU Precision Capability"
+          >
+            <template v-if="store.activeProfile.gpuFp8Native">
+              Active GPU <strong>{{ store.activeProfile.gpuName }}</strong> supports native hardware FP8 execution.
+              Workflow hashes and precision modes are recorded with every run.
+            </template>
+            <template v-else>
+              Active GPU <strong>{{ store.activeProfile.gpuName }}</strong> lacks native hardware FP8 — FP8 presets
+              execute in BF16/FP16 fallback and are tagged accordingly.
+            </template>
           </AyuCallout>
 
           <AyuCard variant="elevated" padding="lg">
             <div class="gbs-card-head">
-              <h2 class="gbs-section-title">Modern 16 GB ComfyUI Presets</h2>
+              <h2 class="gbs-section-title">ComfyUI Presets ({{ comfyPresets.length }})</h2>
               <AyuBadge tone="info" variant="soft" mono>{{ store.settings.comfyuiEndpoint }}</AyuBadge>
             </div>
             <AyuTable :columns="presetCols" :rows="comfyRows" compact>
@@ -278,14 +287,14 @@ async function pingEndpoint() {
 
       <template #gaming>
         <div class="gbs-stack">
-          <AyuCallout tone="info" title="Resolution &amp; Upscaling Isolation (PRD §11.1)">
-            Never compare Native or FSR rendering on Card A against DLSS or Frame Generation on Card B in the same row.
-            Capture modes support Automated Launch, Global Hotkey (<strong>{{ store.settings.globalHotkey }}</strong>), and PresentMon CSV Import.
+          <AyuCallout tone="info" title="Capture Hygiene">
+            Keep native and upscaled captures separate. Supports Automated Launch, Global Hotkey
+            (<strong>{{ store.settings.globalHotkey }}</strong>), and PresentMon CSV Import.
           </AyuCallout>
 
           <AyuCard variant="elevated" padding="lg">
             <div class="gbs-card-head">
-              <h2 class="gbs-section-title">Game Evaluation Matrix (4 Target Titles)</h2>
+              <h2 class="gbs-section-title">Gaming Capture Matrix ({{ gamingPresets.length }} Titles)</h2>
               <AyuButton size="sm" variant="primary" @click="store.setActiveView('history')">
                 <AyuIcon name="inbox" size="sm" />
                 Import PresentMon CSV
@@ -298,9 +307,14 @@ async function pingEndpoint() {
                 </AyuBadge>
               </template>
               <template #cell-actions="{ row }">
-                <AyuButton size="sm" variant="ghost" @click="openInspector(row.raw as SuitePreset)">
-                  Inspect
-                </AyuButton>
+                <div class="gbs-actions">
+                  <AyuButton size="sm" variant="ghost" @click="openInspector(row.raw as SuitePreset)">
+                    Inspect
+                  </AyuButton>
+                  <AyuButton size="sm" variant="soft" @click="() => { store.selectedPresetId = row.id; store.setActiveView('monitor'); }">
+                    Run
+                  </AyuButton>
+                </div>
               </template>
             </AyuTable>
           </AyuCard>
