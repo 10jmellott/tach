@@ -1,0 +1,481 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - package.json
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Release mode (release creates tag/release and attaches installers; dry-run builds workflow artifacts only)
+        type: choice
+        required: true
+        default: release
+        options:
+          - release
+          - dry-run
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  detect-version:
+    name: Detect package.json Version Change
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.detect.outputs.should_release }}
+      dry_run: ${{ steps.detect.outputs.dry_run }}
+      version: ${{ steps.detect.outputs.version }}
+      tag: ${{ steps.detect.outputs.tag }}
+      prerelease: ${{ steps.detect.outputs.prerelease }}
+      commit_sha: ${{ steps.detect.outputs.commit_sha }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Detect package.json version bump
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_MODE: ${{ github.event.inputs.mode }}
+          GITHUB_REF: ${{ github.ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          GITHUB_API_URL: ${{ github.api_url }}
+        run: |
+          node - <<'EOF'
+          const fs = require('node:fs');
+          const { spawnSync } = require('node:child_process');
+
+          const semverRe = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+
+          function parseSemver(raw) {
+            if (typeof raw !== 'string') {
+              throw new Error(`Expected SemVer string, got ${typeof raw}`);
+            }
+            const m = semverRe.exec(raw);
+            if (!m) {
+              throw new Error(`Invalid SemVer version: "${raw}"`);
+            }
+            const pre = m[4] ? m[4].split('.') : [];
+            for (const id of pre) {
+              if (/^\d+$/.test(id) && id.length > 1 && id.startsWith('0')) {
+                throw new Error(`Invalid numeric prerelease identifier "${id}" in "${raw}"`);
+              }
+            }
+            return {
+              major: BigInt(m[1]),
+              minor: BigInt(m[2]),
+              patch: BigInt(m[3]),
+              pre,
+              build: m[5] || '',
+            };
+          }
+
+          function compareSemver(aRaw, bRaw) {
+            const a = parseSemver(aRaw);
+            const b = parseSemver(bRaw);
+            if (a.major !== b.major) return a.major > b.major ? 1 : -1;
+            if (a.minor !== b.minor) return a.minor > b.minor ? 1 : -1;
+            if (a.patch !== b.patch) return a.patch > b.patch ? 1 : -1;
+            if (a.pre.length === 0 && b.pre.length === 0) return 0;
+            if (a.pre.length === 0) return 1;
+            if (b.pre.length === 0) return -1;
+            const len = Math.max(a.pre.length, b.pre.length);
+            for (let i = 0; i < len; i++) {
+              if (i >= a.pre.length) return -1;
+              if (i >= b.pre.length) return 1;
+              const ai = a.pre[i];
+              const bi = b.pre[i];
+              if (ai === bi) continue;
+              const aNum = /^\d+$/.test(ai);
+              const bNum = /^\d+$/.test(bi);
+              if (aNum && bNum) {
+                const ab = BigInt(ai);
+                const bb = BigInt(bi);
+                return ab > bb ? 1 : -1;
+              }
+              if (aNum !== bNum) return aNum ? -1 : 1;
+              return ai > bi ? 1 : -1;
+            }
+            return 0;
+          }
+
+          function setOutput(key, value) {
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${value}\n`);
+          }
+
+          function git(args) {
+            return spawnSync('git', args, { encoding: 'utf8' });
+          }
+
+          function commitExists(ref) {
+            if (!ref || /^0+$/.test(ref)) return false;
+            return git(['cat-file', '-e', `${ref}^{commit}`]).status === 0;
+          }
+
+          (async () => {
+            const eventName = process.env.EVENT_NAME || '';
+            const dispatchMode = process.env.DISPATCH_MODE || 'release';
+            const githubRef = process.env.GITHUB_REF || '';
+            const beforeSha = process.env.BEFORE_SHA || '';
+            const headSha = process.env.HEAD_SHA || '';
+            const ghToken = process.env.GH_TOKEN || '';
+            const repo = process.env.REPO || '';
+            const apiUrl = (process.env.GITHUB_API_URL || 'https://api.github.com').replace(/\/+$/, '');
+
+            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            const newVersion = pkg.version;
+            const parsed = parseSemver(newVersion);
+            const tag = `v${newVersion}`;
+            const prerelease = parsed.pre.length > 0;
+
+            setOutput('version', newVersion);
+            setOutput('tag', tag);
+            setOutput('prerelease', String(prerelease));
+            setOutput('commit_sha', headSha);
+
+            if (eventName === 'workflow_dispatch' && dispatchMode === 'dry-run') {
+              console.log(`Dry-run mode requested for ${tag} on ${githubRef}; skipping tag/release creation.`);
+              setOutput('should_release', 'false');
+              setOutput('dry_run', 'true');
+              return;
+            }
+
+            if (eventName === 'workflow_dispatch' && githubRef !== 'refs/heads/main') {
+              throw new Error(
+                `Release dispatch is restricted to refs/heads/main (got "${githubRef}"). Use mode: dry-run on feature branches.`
+              );
+            }
+
+            setOutput('dry_run', 'false');
+
+            const remoteTag = git(['ls-remote', '--exit-code', '--tags', 'origin', `refs/tags/${tag}`]);
+            if (remoteTag.status !== 0 && remoteTag.status !== 2) {
+              throw new Error(`Failed checking remote tag ${tag}: ${remoteTag.stderr || remoteTag.stdout}`);
+            }
+
+            const tagExists = remoteTag.status === 0;
+            if (tagExists) {
+              const fetchRes = git(['fetch', '--no-tags', '--force', 'origin', `refs/tags/${tag}:refs/tags/${tag}`]);
+              if (fetchRes.status !== 0) {
+                throw new Error(`Failed fetching remote tag ${tag}: ${fetchRes.stderr || fetchRes.stdout}`);
+              }
+              const peelRes = git(['rev-parse', `${tag}^{commit}`]);
+              if (peelRes.status !== 0) {
+                throw new Error(`Failed resolving tag ${tag} to a commit: ${peelRes.stderr || peelRes.stdout}`);
+              }
+              const tagCommit = peelRes.stdout.trim();
+              if (tagCommit !== headSha) {
+                const msg = `Tag ${tag} already exists on commit ${tagCommit}, not target commit ${headSha}.`;
+                if (eventName === 'workflow_dispatch') {
+                  throw new Error(msg);
+                }
+                console.log(`${msg} Skipping auto-release.`);
+                setOutput('should_release', 'false');
+                return;
+              }
+
+              const releaseUrl = `${apiUrl}/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`;
+              const res = await fetch(releaseUrl, {
+                headers: {
+                  Accept: 'application/vnd.github+json',
+                  Authorization: `Bearer ${ghToken}`,
+                  'X-GitHub-Api-Version': '2022-11-28',
+                },
+              });
+
+              if (res.status === 200) {
+                console.log(`Published release already exists for ${tag} at ${headSha}; skipping.`);
+                setOutput('should_release', 'false');
+                return;
+              }
+              if (res.status !== 404) {
+                const body = await res.text();
+                throw new Error(`Failed checking release status for ${tag}: HTTP ${res.status} ${body}`);
+              }
+
+              console.log(`Tag ${tag} points to ${headSha} with a missing or draft release; allowing recovery.`);
+              if (eventName === 'workflow_dispatch') {
+                setOutput('should_release', 'true');
+                return;
+              }
+            } else if (eventName === 'workflow_dispatch') {
+              console.log(`Manual release dispatch for new tag ${tag} at ${headSha}.`);
+              setOutput('should_release', 'true');
+              return;
+            }
+
+            const prevRef = commitExists(beforeSha)
+              ? beforeSha
+              : commitExists(`${headSha}~1`)
+                ? `${headSha}~1`
+                : '';
+
+            if (!prevRef) {
+              console.log('No previous commit available to compare package.json; skipping auto-release.');
+              setOutput('should_release', 'false');
+              return;
+            }
+
+            const prevPkgRes = git(['show', `${prevRef}:package.json`]);
+            if (prevPkgRes.status !== 0) {
+              console.log(`package.json not present at ${prevRef}; skipping auto-release.`);
+              setOutput('should_release', 'false');
+              return;
+            }
+
+            const prevPkg = JSON.parse(prevPkgRes.stdout);
+            const oldVersion = prevPkg.version;
+            const cmp = compareSemver(newVersion, oldVersion);
+
+            if (cmp > 0) {
+              console.log(`Version upgrade detected: ${oldVersion} -> ${newVersion} (tag ${tag}).`);
+              setOutput('should_release', 'true');
+            } else {
+              console.log(`No version upgrade detected (${oldVersion} -> ${newVersion}); skipping auto-release.`);
+              setOutput('should_release', 'false');
+            }
+          })().catch((err) => {
+            console.error(err);
+            process.exit(1);
+          });
+          EOF
+
+  create-release:
+    name: Create Tag & Draft Release
+    needs: detect-version
+    if: needs.detect-version.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      release_id: ${{ steps.release.outputs.release_id }}
+      release_url: ${{ steps.release.outputs.release_url }}
+    steps:
+      - name: Checkout target commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.detect-version.outputs.commit_sha }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Create annotated tag and draft GitHub release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.detect-version.outputs.tag }}
+          COMMIT_SHA: ${{ needs.detect-version.outputs.commit_sha }}
+          PRERELEASE: ${{ needs.detect-version.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+
+          rc=0
+          git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null || rc=$?
+          if [ "$rc" -eq 2 ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$TAG" "$COMMIT_SHA" -m "Release ${TAG}"
+            git push origin "refs/tags/${TAG}"
+            echo "Created and pushed annotated tag ${TAG} at ${COMMIT_SHA}."
+          elif [ "$rc" -eq 0 ]; then
+            git fetch --no-tags --force origin "refs/tags/${TAG}:refs/tags/${TAG}"
+            tag_commit="$(git rev-parse "${TAG}^{commit}")"
+            if [ "$tag_commit" != "$COMMIT_SHA" ]; then
+              echo "::error::Existing tag ${TAG} points to ${tag_commit}, not target commit ${COMMIT_SHA}; aborting."
+              exit 1
+            fi
+            echo "Verified existing tag ${TAG} points to ${COMMIT_SHA}; continuing to release lookup."
+          else
+            echo "::error::Failed checking remote tag ${TAG} (exit ${rc})."
+            exit "$rc"
+          fi
+
+          existing="$(gh api --paginate "repos/${REPO}/releases" | jq -s --arg tag "$TAG" '[.[][] | select(.tag_name == $tag)][0]')"
+          if [ "$existing" != "null" ]; then
+            is_draft="$(printf '%s' "$existing" | jq -r '.draft')"
+            if [ "$is_draft" != "true" ]; then
+              echo "::error::A published release already exists for ${TAG}; refusing to overwrite it."
+              exit 1
+            fi
+            release_id="$(printf '%s' "$existing" | jq -r '.id')"
+            release_url="$(printf '%s' "$existing" | jq -r '.html_url')"
+            echo "Reusing existing draft release ${release_id} for ${TAG}."
+          else
+            created="$(gh api --method POST "repos/${REPO}/releases" \
+              -f tag_name="$TAG" \
+              -f target_commitish="$COMMIT_SHA" \
+              -f name="Tach ${TAG}" \
+              -F draft=true \
+              -F prerelease="$PRERELEASE" \
+              -F generate_release_notes=true)"
+            release_id="$(printf '%s' "$created" | jq -r '.id')"
+            release_url="$(printf '%s' "$created" | jq -r '.html_url')"
+            echo "Created draft release ${release_id} for ${TAG}: ${release_url}"
+          fi
+
+          echo "release_id=${release_id}" >> "$GITHUB_OUTPUT"
+          echo "release_url=${release_url}" >> "$GITHUB_OUTPUT"
+
+  build-installers:
+    name: Build Installer (${{ matrix.name }})
+    needs: [detect-version, create-release]
+    if: "!cancelled() && ((needs.detect-version.outputs.should_release == 'true' && needs.create-release.result == 'success') || (needs.detect-version.outputs.dry_run == 'true' && needs.detect-version.result == 'success'))"
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            platform: windows-latest
+            rust_target: ''
+            tauri_args: '--config .tauri-version-override.json'
+          - name: Linux x64
+            platform: ubuntu-22.04
+            rust_target: ''
+            tauri_args: '--config .tauri-version-override.json'
+          - name: macOS Apple Silicon
+            platform: macos-latest
+            rust_target: aarch64-apple-darwin
+            tauri_args: '--target aarch64-apple-darwin --config .tauri-version-override.json'
+          - name: macOS Intel
+            platform: macos-latest
+            rust_target: x86_64-apple-darwin
+            tauri_args: '--target x86_64-apple-darwin --config .tauri-version-override.json'
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Checkout target commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.detect-version.outputs.commit_sha }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 12.21.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Install Tauri v2 Linux bundling dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            xdg-utils
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: release-${{ matrix.rust_target || matrix.platform }}
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Write Tauri version override config
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.detect-version.outputs.version }}
+          PRERELEASE: ${{ needs.detect-version.outputs.prerelease }}
+          RUNNER_OS: ${{ runner.os }}
+        run: |
+          node - <<'EOF'
+          const fs = require('node:fs');
+          const version = process.env.RELEASE_VERSION;
+          const isWindows = process.env.RUNNER_OS === 'Windows';
+          const isPrerelease = process.env.PRERELEASE === 'true';
+          const cfg = { version };
+          if (isWindows) {
+            if (version.includes('+')) {
+              const plusIdx = version.indexOf('+');
+              const base = version.slice(0, plusIdx);
+              const build = version.slice(plusIdx + 1);
+              const validWindowsBuild = /^\d+$/.test(build) && BigInt(build) <= 65535n;
+              if (!validWindowsBuild) {
+                // WiX and NSIS require numeric build metadata <= 65535; retain the full version in the tag/release.
+                cfg.version = base;
+              }
+            }
+            if (isPrerelease) {
+              // WiX MSI rejects non-numeric prereleases (e.g. 0.2.0-beta.1); ship NSIS installer for Windows prereleases.
+              cfg.bundle = { targets: ['nsis'] };
+            }
+          }
+          fs.writeFileSync('.tauri-version-override.json', JSON.stringify(cfg, null, 2));
+          EOF
+
+      - name: Build and upload Tauri installers
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          releaseId: ${{ needs.create-release.outputs.release_id }}
+          tauriScript: pnpm tauri
+          args: ${{ matrix.tauri_args }}
+          retryAttempts: 2
+          uploadUpdaterJson: false
+          uploadUpdaterSignatures: false
+          uploadWorkflowArtifacts: ${{ needs.detect-version.outputs.dry_run == 'true' }}
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [detect-version, create-release, build-installers]
+    if: needs.detect-version.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
+          RELEASE_URL: ${{ needs.create-release.outputs.release_url }}
+          TAG: ${{ needs.detect-version.outputs.tag }}
+          COMMIT_SHA: ${{ needs.detect-version.outputs.commit_sha }}
+          PRERELEASE: ${{ needs.detect-version.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+
+          gh api --method PATCH "repos/${REPO}/releases/${RELEASE_ID}" \
+            -F draft=false \
+            -F prerelease="$PRERELEASE" >/dev/null
+
+          {
+            echo "### Published Tach ${TAG}"
+            echo "- **Tag**: \`${TAG}\`"
+            echo "- **Commit**: \`${COMMIT_SHA}\`"
+            echo "- **Prerelease**: \`${PRERELEASE}\`"
+            echo "- **Release**: ${RELEASE_URL}"
+          } >> "$GITHUB_STEP_SUMMARY"
