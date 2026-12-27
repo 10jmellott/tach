@@ -34,14 +34,25 @@ pub fn request_admin_relaunch(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let orchestrator = state.orchestrator.clone();
-    relaunch_and_exit_with(relaunch_guard(), relaunch_as_admin, move || {
-        orchestrator.request_abort();
-        let handle = app.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(150));
-            handle.exit(0);
-        });
-    })
+    let data_dir = state.db.db_path.parent().map(std::path::Path::to_path_buf);
+    relaunch_and_exit_with(
+        relaunch_guard(),
+        move || {
+            if orchestrator.is_active() {
+                Err("A benchmark run is currently in progress. Wait for it to finish or abort it before relaunching as Administrator.".to_string())
+            } else {
+                Ok(())
+            }
+        },
+        move || relaunch_as_admin(data_dir.as_deref()),
+        move || {
+            let handle = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                handle.exit(0);
+            });
+        },
+    )
 }
 
 #[tauri::command]
