@@ -417,15 +417,19 @@ jobs:
           const isPrerelease = process.env.PRERELEASE === 'true';
           const cfg = { version };
           if (isWindows) {
+            if (version.includes('+')) {
+              const plusIdx = version.indexOf('+');
+              const base = version.slice(0, plusIdx);
+              const build = version.slice(plusIdx + 1);
+              const validWindowsBuild = /^\d+$/.test(build) && BigInt(build) <= 65535n;
+              if (!validWindowsBuild) {
+                // WiX and NSIS require numeric build metadata <= 65535; retain the full version in the tag/release.
+                cfg.version = base;
+              }
+            }
             if (isPrerelease) {
               // WiX MSI rejects non-numeric prereleases (e.g. 0.2.0-beta.1); ship NSIS installer for Windows prereleases.
               cfg.bundle = { targets: ['nsis'] };
-            } else if (version.includes('+')) {
-              const [core, build] = version.split('+');
-              const numericBuild = /^\d+$/.test(build) && Number(build) <= 65535;
-              if (!numericBuild) {
-                cfg.bundle = { windows: { wix: { version: core } } };
-              }
             }
           }
           fs.writeFileSync('.tauri-version-override.json', JSON.stringify(cfg, null, 2));
