@@ -330,6 +330,8 @@ pub fn start_benchmark_run(
                                 let mut next = live_state_base.clone();
                                 next.current_step = streamed_tokens;
                                 next.total_steps = max_tokens.max(1) as u32;
+                                let iter_frac = (streamed_tokens as f64 / max_tokens.max(1) as f64).clamp(0.0, 1.0);
+                                next.progress_pct = (25.0 + (((iter - 1) as f64 + iter_frac) / total_iterations as f64) * 65.0).min(94.0);
                                 if let Some(ft) = first_tok_at {
                                     next.latest_ttft_ms = Some(ft.duration_since(req_started).as_secs_f64() * 1000.0);
                                     let decode_s = now.duration_since(ft).as_secs_f64();
@@ -346,6 +348,7 @@ pub fn start_benchmark_run(
                             Ok(res) => {
                                 st.current_step = res.sample.output_tokens.max(0) as u32;
                                 st.total_steps = max_tokens.max(1) as u32;
+                                st.progress_pct = (25.0 + (iter as f64 / total_iterations as f64) * 65.0).min(94.0);
                                 st.latest_ttft_ms = Some(res.sample.ttft_ms);
                                 st.latest_decode_tps = Some(res.sample.decode_tps);
                                 st.updated_at_utc = Utc::now().to_rfc3339();
@@ -376,7 +379,13 @@ pub fn start_benchmark_run(
                             cfg.get("seed").and_then(|v| v.as_i64()).unwrap_or(104729),
                         );
                         let steps = cfg.get("steps").and_then(|v| v.as_i64()).unwrap_or(8);
+                        st.current_step = 0;
+                        st.total_steps = steps.max(1) as u32;
+                        st.updated_at_utc = Utc::now().to_rfc3339();
+                        orch.emit_state(&app, st.clone());
                         let app_prog = app.clone();
+                        let orch_prog = orch.clone();
+                        let live_st_base = st.clone();
                         match run_comfyui_iteration(
                             &run_id,
                             &settings.comfyui_endpoint,
@@ -391,6 +400,16 @@ pub fn start_benchmark_run(
                             &orch.abort_flag,
                             move |cur, max| {
                                 let _ = app_prog.emit("run:token", format!("Step {cur}/{max}\n"));
+                                let mut next = live_st_base.clone();
+                                next.current_step = cur;
+                                next.total_steps = max.max(1);
+                                let iter_frac = (cur as f64 / max.max(1) as f64).clamp(0.0, 1.0);
+                                next.progress_pct = (25.0 + (((iter - 1) as f64 + iter_frac) / total_iterations as f64) * 65.0).min(94.0);
+                                next.message = format!(
+                                    "Iteration {iter}/{total_iterations} — sampling step {cur}/{max}"
+                                );
+                                next.updated_at_utc = Utc::now().to_rfc3339();
+                                orch_prog.emit_state(&app_prog, next);
                             },
                         )
                         .await
@@ -399,6 +418,11 @@ pub fn start_benchmark_run(
                                 if let Ok(detail) = db.get_run_detail(&run_id) {
                                     sample.energy_wh = integrate_energy_wh(&detail.telemetry_samples);
                                 }
+                                st.current_step = steps.max(1) as u32;
+                                st.total_steps = steps.max(1) as u32;
+                                st.progress_pct = (25.0 + (iter as f64 / total_iterations as f64) * 65.0).min(94.0);
+                                st.updated_at_utc = Utc::now().to_rfc3339();
+                                orch.emit_state(&app, st.clone());
                                 let _ = db.insert_comfyui_sample(&sample);
                                 Ok(())
                             }
@@ -475,6 +499,10 @@ pub fn start_benchmark_run(
                                             }
                                             live_st.current_step = elapsed_s.round() as u32;
                                             live_st.total_steps = total_s.round().max(1.0) as u32;
+                                            if phase == "measuring" {
+                                                let iter_frac = (elapsed_s / total_s.max(0.1)).clamp(0.0, 1.0);
+                                                live_st.progress_pct = (25.0 + (((iter - 1) as f64 + iter_frac) / total_iterations as f64) * 65.0).min(94.0);
+                                            }
                                             live_st.latest_fps = Some(fps);
                                             live_st.latest_frame_time_ms = Some(frame_time_ms);
                                             live_st.message = format!(
@@ -541,6 +569,7 @@ pub fn start_benchmark_run(
                                         st.latest_frame_time_ms = Some(result.p50_ms);
                                         st.current_step = bench_cfg.duration_s;
                                         st.total_steps = bench_cfg.duration_s;
+                                        st.progress_pct = (25.0 + (iter as f64 / total_iterations as f64) * 65.0).min(94.0);
                                         st.updated_at_utc = Utc::now().to_rfc3339();
                                         orch.emit_state(&app, st.clone());
 
