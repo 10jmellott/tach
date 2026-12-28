@@ -1,17 +1,13 @@
 use crate::comfyui::{check_comfyui_endpoint, upload_comfyui_image, validate_comfyui_workflows};
 use crate::db::Database;
-use crate::elevation::{
-    check_elevation, relaunch_and_exit_with, relaunch_as_admin, relaunch_guard,
-};
 use crate::exporter::export_comparison;
 use crate::gaming::{import_gaming_capture, ImportGamingRequest};
 use crate::llm::{check_llm_endpoint, pull_ollama_model as pull_ollama_model_impl};
 use crate::models::{
     AppSettings, ComfyWorkflowCheckInput, ComfyWorkflowValidation, ComparisonReport,
-    CreateProfileInput, DbDiagnostics, DetectedDisplay, DetectedSystemInfo, ElevationStatus,
-    EndpointHealth, ExportFormat, GamingCapture, HardwareCatalog, HardwareProfile, ModuleType,
-    OrchestratorState, PreswapStep, RelaunchResult, RunDetail, RunListItem, SuitePreset,
-    TelemetrySample,
+    CreateProfileInput, DbDiagnostics, DetectedDisplay, DetectedSystemInfo, EndpointHealth,
+    ExportFormat, GamingCapture, HardwareCatalog, HardwareProfile, ModuleType, OrchestratorState,
+    PreswapStep, RunDetail, RunListItem, SuitePreset, TelemetrySample,
 };
 use crate::network::validate_local_endpoint;
 use crate::orchestrator::{start_benchmark_run, Orchestrator};
@@ -25,42 +21,6 @@ pub struct AppState {
     pub telemetry: Arc<TelemetryShared>,
     pub orchestrator: Arc<Orchestrator>,
     pub graphics_probe: std::sync::Mutex<Option<crate::native_bench::NativeBenchProbeReport>>,
-}
-
-#[tauri::command]
-pub fn get_elevation_status() -> ElevationStatus {
-    check_elevation()
-}
-
-#[tauri::command]
-pub async fn request_admin_relaunch(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<RelaunchResult, String> {
-    let orchestrator = state.orchestrator.clone();
-    let app_for_exit = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        relaunch_and_exit_with(
-            relaunch_guard(),
-            move || {
-                if orchestrator.is_active() {
-                    Err("A benchmark run is currently in progress. Wait for it to finish or abort it before relaunching as Administrator.".to_string())
-                } else {
-                    Ok(())
-                }
-            },
-            relaunch_as_admin,
-            move || {
-                let handle = app_for_exit.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(150));
-                    handle.exit(0);
-                });
-            },
-        )
-    })
-    .await
-    .map_err(|e| format!("Failed to coordinate Administrator relaunch: {e}"))?
 }
 
 #[tauri::command]
@@ -475,7 +435,6 @@ pub async fn download_latest_tool(
 ) -> Result<crate::models::ToolDownloadResult, String> {
     let tool_key = tool.trim().to_ascii_lowercase();
     let api_url = match tool_key.as_str() {
-        "presentmon" => "https://api.github.com/repos/GameTechDev/PresentMon/releases/latest",
         "lhm" => "https://api.github.com/repos/LibreHardwareMonitor/LibreHardwareMonitor/releases/latest",
         _ => return Err(format!("Unsupported tool: {tool}")),
     };
@@ -503,19 +462,6 @@ pub async fn download_latest_tool(
         .map_err(|e| format!("Failed to parse GitHub release metadata: {e}"))?;
 
     let asset = match tool_key.as_str() {
-        "presentmon" => release
-            .assets
-            .iter()
-            .find(|a| {
-                let n = a.name.to_ascii_lowercase();
-                n.ends_with(".exe") && n.contains("presentmon") && n.contains("x64")
-            })
-            .or_else(|| {
-                release.assets.iter().find(|a| {
-                    let n = a.name.to_ascii_lowercase();
-                    n.ends_with(".exe") && n.contains("presentmon")
-                })
-            }),
         "lhm" => release
             .assets
             .iter()
@@ -557,24 +503,6 @@ pub async fn download_latest_tool(
     let tools_dir = tools_dir_for_db(&state.db.db_path);
     std::fs::create_dir_all(&tools_dir)
         .map_err(|e| format!("Failed to create tools directory: {e}"))?;
-
-    if tool_key == "presentmon" {
-        let exe_path = tools_dir.join("PresentMon.exe");
-        std::fs::write(&exe_path, &bytes)
-            .map_err(|e| format!("Failed to save PresentMon.exe: {e}"))?;
-        let exe_str = exe_path.to_string_lossy().to_string();
-
-        let mut settings = state.db.get_settings()?;
-        settings.presentmon_path = exe_str.clone();
-        state.db.save_settings(&settings)?;
-
-        return Ok(crate::models::ToolDownloadResult {
-            tool: tool_key,
-            version: release.tag_name.clone(),
-            exe_path: exe_str,
-            message: format!("Downloaded PresentMon {} and saved path.", release.tag_name),
-        });
-    }
 
     // LibreHardwareMonitor (.zip archive)
     let zip_path = tools_dir.join("LibreHardwareMonitor.zip");
@@ -634,12 +562,8 @@ pub fn get_tool_paths(state: State<'_, AppState>) -> crate::models::ToolPaths {
     let lhm = tools_dir
         .join("LibreHardwareMonitor")
         .join("LibreHardwareMonitor.exe");
-    let presentmon = tools_dir.join("PresentMon.exe");
     crate::models::ToolPaths {
         lhm_exe_path: lhm.exists().then(|| lhm.to_string_lossy().to_string()),
-        presentmon_exe_path: presentmon
-            .exists()
-            .then(|| presentmon.to_string_lossy().to_string()),
     }
 }
 

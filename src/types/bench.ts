@@ -310,19 +310,6 @@ export interface ThermalAlertEvent {
   message: string
 }
 
-export interface ElevationStatus {
-  platform: string
-  isWindows: boolean
-  isElevated: boolean
-  requiresElevation: boolean
-  message: string
-}
-
-export interface RelaunchResult {
-  exiting: boolean
-  message: string
-}
-
 export interface EndpointHealth {
   endpointUrl: string
   serviceType: string
@@ -565,7 +552,6 @@ export interface ToolDownloadResult {
 
 export interface ToolPaths {
   lhmExePath: string | null
-  presentmonExePath: string | null
 }
 
 export interface DetectedDisplay {

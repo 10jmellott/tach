@@ -44,7 +44,6 @@ describe('Tach UI & Design System Contracts', () => {
     window.localStorage.clear()
     setActiveView('dashboard')
     useBenchStore().catalogTab = 'builder'
-    useBenchStore().uacModalOpen = false
     useBenchStore().settingsDirty = false
     useBenchStore().nativeGraphicsProbe = null
     useBenchStore().nativeGraphicsProbeError = null
@@ -228,106 +227,6 @@ describe('Tach UI & Design System Contracts', () => {
       expect(hexMatches, `Raw hex color found in ${file}: ${hexMatches?.join(', ')}`).toBeNull()
       expect(externalFontRegex.test(content), `External CDN URL found in ${file}`).toBe(false)
     }
-  })
-
-  it('handles UAC relaunch rejection, cross-account keep-open, and same-account exit lock', async () => {
-    const spy = vi
-      .spyOn(bridge, 'requestAdminRelaunch')
-      .mockRejectedValueOnce(new Error('UAC declined'))
-      .mockResolvedValueOnce({
-        exiting: false,
-        message: 'Keeping this window open.',
-      })
-      .mockResolvedValueOnce({
-        exiting: true,
-        message: 'Closing this window…',
-      })
-
-    mount(App, { attachTo: document.body })
-    await flushPromises()
-
-    useBenchStore().uacModalOpen = true
-    await flushPromises()
-
-    const findRelaunchBtn = () =>
-      Array.from(document.body.querySelectorAll('button')).find((b) =>
-        b.textContent?.includes('Relaunch as Administrator')
-      )
-
-    let btn = findRelaunchBtn()
-    expect(btn, 'Missing Relaunch as Administrator button').toBeTruthy()
-    expect(btn!.disabled).toBe(false)
-
-    // 1. Rejection -> button recovers so user can retry
-    btn!.click()
-    await flushPromises()
-    expect(spy).toHaveBeenCalledTimes(1)
-    expect(btn!.disabled).toBe(false)
-    expect(useBenchStore().uacModalOpen).toBe(true)
-
-    // 2. Cross-account keep-open -> button recovers and modal closes
-    btn!.click()
-    await flushPromises()
-    expect(spy).toHaveBeenCalledTimes(2)
-    expect(useBenchStore().uacModalOpen).toBe(false)
-
-    // Re-open modal and verify 3. Same-account exiting -> stays busy/disabled and ignores duplicate click
-    useBenchStore().uacModalOpen = true
-    await flushPromises()
-    btn = findRelaunchBtn()
-    expect(btn, 'Missing Relaunch as Administrator button after reopening').toBeTruthy()
-    expect(btn!.disabled).toBe(false)
-
-    btn!.click()
-    await flushPromises()
-    expect(spy).toHaveBeenCalledTimes(3)
-    expect(btn!.disabled).toBe(true)
-
-    btn!.click()
-    await flushPromises()
-    expect(spy).toHaveBeenCalledTimes(3)
-  })
-
-  it('warns on unsaved settings before relaunch and aborts relaunch if save fails', async () => {
-    const relaunchSpy = vi
-      .spyOn(bridge, 'requestAdminRelaunch')
-      .mockResolvedValue({ exiting: true, message: 'Closing this window…' })
-
-    const saveHandler = vi
-      .fn<() => Promise<boolean>>()
-      .mockResolvedValueOnce(false)
-      .mockResolvedValueOnce(true)
-
-    mount(App, { attachTo: document.body })
-    await flushPromises()
-
-    const store = useBenchStore()
-    store.settingsDirty = true
-    store.registerSettingsSaveHandler(saveHandler)
-    store.uacModalOpen = true
-    await flushPromises()
-
-    expect(document.body.textContent).toContain('Unsaved Settings Changes')
-    const saveAndRelaunch = () =>
-      Array.from(document.body.querySelectorAll('button')).find((b) =>
-        b.textContent?.includes('Save & Relaunch')
-      )
-
-    const btn = saveAndRelaunch()
-    expect(btn, 'Missing Save & Relaunch button').toBeTruthy()
-
-    // Save fails -> relaunch is NOT called and button remains usable
-    btn!.click()
-    await flushPromises()
-    expect(saveHandler).toHaveBeenCalledTimes(1)
-    expect(relaunchSpy).not.toHaveBeenCalled()
-    expect(btn!.disabled).toBe(false)
-
-    // Save succeeds -> relaunch IS called
-    btn!.click()
-    await flushPromises()
-    expect(saveHandler).toHaveBeenCalledTimes(2)
-    expect(relaunchSpy).toHaveBeenCalledTimes(1)
   })
 
   it('hides Overview telemetry graphs when data is not real unless simulating', async () => {

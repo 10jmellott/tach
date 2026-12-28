@@ -471,23 +471,6 @@ pub struct ThermalAlertEvent {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ElevationStatus {
-    pub platform: String,
-    pub is_windows: bool,
-    pub is_elevated: bool,
-    pub requires_elevation: bool,
-    pub message: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RelaunchResult {
-    pub exiting: bool,
-    pub message: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct EndpointHealth {
     pub endpoint_url: String,
     pub service_type: String,
@@ -771,7 +754,6 @@ pub struct ToolDownloadResult {
 #[serde(rename_all = "camelCase")]
 pub struct ToolPaths {
     pub lhm_exe_path: Option<String>,
-    pub presentmon_exe_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

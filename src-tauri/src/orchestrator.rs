@@ -75,11 +75,6 @@ pub fn start_benchmark_run(
     preset_id: String,
     dry_run: bool,
 ) -> Result<OrchestratorState, String> {
-    if crate::elevation::is_relaunch_in_progress() {
-        return Err(
-            "Cannot start a benchmark run while Tach is relaunching as Administrator.".to_string(),
-        );
-    }
     if orchestrator.is_active() {
         return Err("A benchmark run is already in progress.".to_string());
     }
@@ -124,12 +119,6 @@ pub fn start_benchmark_run(
             .state
             .lock()
             .map_err(|_| "Failed to lock orchestrator state.".to_string())?;
-        if crate::elevation::is_relaunch_in_progress() {
-            return Err(
-                "Cannot start a benchmark run while Tach is relaunching as Administrator."
-                    .to_string(),
-            );
-        }
         if Orchestrator::is_active_phase(&guard.phase) {
             return Err("A benchmark run is already in progress.".to_string());
         }
