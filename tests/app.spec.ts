@@ -1261,10 +1261,12 @@ describe('Tach UI & Design System Contracts', () => {
     await resultsBtn!.trigger('click')
     await flushPromises()
 
-    expect(wrapper.text()).toContain('1% Low')
+    expect(wrapper.text()).not.toContain('1% Low')
     const runRow = wrapper.findAll('tr').find((tr) => tr.text().includes('IMPORT-GAME-CSV'))
     expect(runRow).toBeTruthy()
-    expect(runRow!.text()).toContain(expectedLow)
+    expect(runRow!.text()).not.toContain(expectedLow)
+    expect(runRow!.text()).toContain('GAMING')
+    expect(runRow!.find('.ayu-badge').exists()).toBe(true)
 
     await runRow!.trigger('click')
     await flushPromises()
