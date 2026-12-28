@@ -339,6 +339,7 @@ jobs:
     if: "!cancelled() && ((needs.detect-version.outputs.should_release == 'true' && needs.create-release.result == 'success') || (needs.detect-version.outputs.dry_run == 'true' && needs.detect-version.result == 'success'))"
     permissions:
       contents: write
+      packages: read
     strategy:
       fail-fast: false
       matrix:
@@ -376,6 +377,8 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+          registry-url: 'https://npm.pkg.github.com'
+          scope: '@10jmellott'
 
       - name: Setup Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -402,6 +405,8 @@ jobs:
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Write Tauri version override config
         shell: bash
