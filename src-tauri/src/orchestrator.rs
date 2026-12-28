@@ -66,6 +66,7 @@ impl Orchestrator {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn start_benchmark_run(
     app: AppHandle,
     db: Arc<Database>,

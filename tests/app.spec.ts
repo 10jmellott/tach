@@ -1486,7 +1486,7 @@ describe('Tach UI & Design System Contracts', () => {
 
     const row = wrapper.findAll('tr').find((tr) => tr.text().includes('Quick Test LLM'))
     expect(row).toBeTruthy()
-    const quickBtn = row!.findAll('button').find((b) => b.text().includes('Quick Test'))
+    const quickBtn = row!.findAll('button').find((b) => b.text().trim() === 'Quick Test')
     expect(quickBtn).toBeTruthy()
 
     await quickBtn!.trigger('click')
