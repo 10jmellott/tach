@@ -315,6 +315,29 @@ impl Default for NativeBenchConfig {
 }
 
 impl NativeBenchConfig {
+    /// Returns true only when `cfg` explicitly declares a built-in native raster scene
+    /// and is not flagged `importOnly`.
+    pub fn is_native_preset_json(cfg: &serde_json::Value) -> bool {
+        if cfg.get("importOnly").and_then(|v| v.as_bool()) == Some(true) {
+            return false;
+        }
+        matches!(
+            cfg.get("scene").and_then(|v| v.as_str()).map(|s| s.trim().to_ascii_lowercase()).as_deref(),
+            Some("fur_torus" | "geometry_knot" | "shader_tunnel" | "pbr_grid")
+        )
+    }
+
+    /// Parses a preset `configJson` payload strictly, rejecting legacy or import-only presets.
+    pub fn try_from_preset_json(cfg: &serde_json::Value) -> Result<Self, String> {
+        if !Self::is_native_preset_json(cfg) {
+            return Err(
+                "Preset is not a native raster benchmark (missing supported 'scene' or marked import-only). Legacy GAME-* and PresentMon import presets cannot be executed by the native renderer."
+                    .to_string(),
+            );
+        }
+        Ok(Self::from_preset_json(cfg))
+    }
+
     /// Parses a preset `configJson` payload defensively into a normalized `NativeBenchConfig`.
     pub fn from_preset_json(cfg: &serde_json::Value) -> Self {
         let mut out = Self::default();
@@ -563,12 +586,15 @@ pub struct NativeBenchResult {
 }
 
 impl NativeBenchResult {
+    #[allow(clippy::too_many_arguments)]
     pub fn from_summary(
         cfg: &NativeBenchConfig,
         meta: &CsvMeta,
         adapter_name: &str,
         driver_info: &str,
         supports_gpu_timestamps: bool,
+        effective_msaa: u32,
+        effective_vsync: bool,
         csv_path: &Path,
         summary: &GamingMetricsSummary,
     ) -> Self {
@@ -583,8 +609,8 @@ impl NativeBenchResult {
             output_resolution: format!("{}x{}", meta.output_width, meta.output_height),
             upscaler_label: cfg.upscaler_summary_label(),
             quality_label: cfg.quality.display_name().to_string(),
-            msaa_samples: cfg.msaa,
-            vsync_enabled: cfg.vsync,
+            msaa_samples: effective_msaa,
+            vsync_enabled: effective_vsync,
             present_mode: meta.present_mode.clone(),
             supports_gpu_timestamps,
             csv_path: csv_path.to_string_lossy().to_string(),
@@ -621,6 +647,7 @@ pub enum NativeBenchEvent {
         warmup_s: u32,
         duration_s: u32,
     },
+    MeasuringStarted,
     Progress {
         phase: String,
         elapsed_s: f64,
@@ -836,5 +863,31 @@ mod tests {
         assert!(parsed.present_modes.contains(&"Immediate".to_string()));
         assert!(parsed.summary.gpu_busy_pct > 70.0 && parsed.summary.gpu_busy_pct < 95.0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validates_native_vs_legacy_and_import_only_presets() {
+        let native_cfg = serde_json::json!({
+            "scene": "fur_torus",
+            "api": "vulkan",
+            "resolution": "2560x1440"
+        });
+        assert!(NativeBenchConfig::is_native_preset_json(&native_cfg));
+        assert!(NativeBenchConfig::try_from_preset_json(&native_cfg).is_ok());
+
+        let legacy_game = serde_json::json!({
+            "gameTitle": "Path of Exile 2",
+            "api": "DirectX 12",
+            "resolution": "3840x2160"
+        });
+        assert!(!NativeBenchConfig::is_native_preset_json(&legacy_game));
+        assert!(NativeBenchConfig::try_from_preset_json(&legacy_game).is_err());
+
+        let import_only = serde_json::json!({
+            "scene": "fur_torus",
+            "importOnly": true
+        });
+        assert!(!NativeBenchConfig::is_native_preset_json(&import_only));
+        assert!(NativeBenchConfig::try_from_preset_json(&import_only).is_err());
     }
 }

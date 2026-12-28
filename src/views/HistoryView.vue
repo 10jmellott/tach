@@ -17,6 +17,7 @@ import { useBenchStore } from '@/composables/useBenchStore'
 import RunDetailPage from '@/views/RunDetailPage.vue'
 import { groupRuns, type RunGroup } from '@/utils/runGroups'
 import { downloadTextFile, exportProfileReport, profileSlug, type ProfileExportFormat } from '@/utils/profileExport'
+import { isNativeRasterPreset } from '@/utils/gamingBench'
 
 const store = useBenchStore()
 const toast = useToast()
@@ -31,16 +32,16 @@ const deletingRun = ref(false)
 
 const importOpen = ref(false)
 const importForm = ref({
-  presetId: 'RASTER-FUR-1440P-VK',
-  gameTitle: 'Fur Torus',
-  api: 'Vulkan',
+  presetId: 'IMPORT-GAME-CSV',
+  gameTitle: 'External Game Capture',
+  api: 'DirectX 12',
   resolution: '2560x1440',
   presetLabel: 'High',
   upscalerMode: 'Native (100%)',
   rtEnabled: false,
   avgPowerW: '320',
   csvContent:
-    'Application,PresentMode,SyncInterval,MsBetweenPresents,MsBetweenDisplayChange,MsGpuActive,MsUntilRenderComplete\nTachRasterBench,Immediate,0,12.8,13.9,12.1,12.4\nTachRasterBench,Immediate,0,13.1,13.9,12.4,12.6\nTachRasterBench,Immediate,0,12.5,13.9,11.9,12.2\nTachRasterBench,Immediate,0,34.8,27.8,14.2,15.0',
+    'Application,PresentMode,SyncInterval,MsBetweenPresents,MsBetweenDisplayChange,MsGpuActive,MsUntilRenderComplete\nExternalGame.exe,Hardware Composed: Independent Flip,0,12.8,13.9,12.1,12.4\nExternalGame.exe,Hardware Composed: Independent Flip,0,13.1,13.9,12.4,12.6\nExternalGame.exe,Hardware Composed: Independent Flip,0,12.5,13.9,11.9,12.2\nExternalGame.exe,Hardware Composed: Independent Flip,0,34.8,27.8,14.2,15.0',
 })
 
 const moduleOptions = [
@@ -60,11 +61,16 @@ const effectiveProfileId = computed(() =>
   profileFilter.value === 'active' ? store.activeProfileId : profileFilter.value
 )
 
-const gamingPresetOptions = computed(() =>
-  store.presets
-    .filter((p) => p.moduleType === 'gaming')
+const gamingPresetOptions = computed(() => {
+  const importable = store.presets
+    .filter((p) => p.moduleType === 'gaming' && !isNativeRasterPreset(p.configJson))
     .map((p) => ({ value: p.id, label: `${p.id} — ${p.presetName}` }))
-)
+  importable.push({
+    value: '__new_import__',
+    label: '+ Create new import-only preset from Game Title',
+  })
+  return importable
+})
 
 watch(
   gamingPresetOptions,
@@ -190,9 +196,28 @@ async function handleExport(format: ProfileExportFormat) {
 
 async function handleImportCsv() {
   try {
+    let targetPresetId = importForm.value.presetId
+    if (targetPresetId === '__new_import__') {
+      const title = importForm.value.gameTitle.trim() || 'External Game Capture'
+      const created = await store.createPreset(
+        'gaming',
+        `${title} (${importForm.value.resolution})`,
+        JSON.stringify({
+          importOnly: true,
+          captureMode: 'imported',
+          gameTitle: title,
+          api: importForm.value.api,
+          resolution: importForm.value.resolution,
+          presetLabel: importForm.value.presetLabel,
+          upscalerMode: importForm.value.upscalerMode,
+        })
+      )
+      targetPresetId = created.id
+      importForm.value.presetId = created.id
+    }
     const cap = await store.importPresentMonCsv({
       profileId: store.activeProfileId,
-      presetId: importForm.value.presetId,
+      presetId: targetPresetId,
       gameTitle: importForm.value.gameTitle,
       api: importForm.value.api,
       resolution: importForm.value.resolution,

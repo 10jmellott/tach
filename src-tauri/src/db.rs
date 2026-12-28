@@ -501,6 +501,125 @@ impl Database {
         Ok(())
     }
 
+    fn built_in_native_gaming_presets() -> Vec<(&'static str, &'static str, serde_json::Value)> {
+        vec![
+            (
+                "RASTER-FUR-1440P-VK",
+                "Fur Torus — 1440p Native (Vulkan)",
+                json!({
+                    "scene": "fur_torus",
+                    "api": "vulkan",
+                    "resolution": "2560x1440",
+                    "fullscreen": false,
+                    "quality": "high",
+                    "msaa": 4,
+                    "upscaler": "none",
+                    "renderScalePct": 100,
+                    "sharpness": 0.5,
+                    "vsync": false,
+                    "durationS": 20,
+                    "warmupS": 3,
+                    "showOverlay": true
+                }),
+            ),
+            (
+                "RASTER-FUR-4K-DX12",
+                "Fur Torus — 4K Native (DirectX 12)",
+                json!({
+                    "scene": "fur_torus",
+                    "api": "dx12",
+                    "resolution": "3840x2160",
+                    "fullscreen": false,
+                    "quality": "ultra",
+                    "msaa": 1,
+                    "upscaler": "none",
+                    "renderScalePct": 100,
+                    "sharpness": 0.5,
+                    "vsync": false,
+                    "durationS": 20,
+                    "warmupS": 3,
+                    "showOverlay": true
+                }),
+            ),
+            (
+                "RASTER-FUR-4K-FSR-VK",
+                "Fur Torus — 4K FSR1 Quality (Vulkan)",
+                json!({
+                    "scene": "fur_torus",
+                    "api": "vulkan",
+                    "resolution": "3840x2160",
+                    "fullscreen": false,
+                    "quality": "ultra",
+                    "msaa": 1,
+                    "upscaler": "fsr1",
+                    "renderScalePct": 67,
+                    "sharpness": 0.5,
+                    "vsync": false,
+                    "durationS": 20,
+                    "warmupS": 3,
+                    "showOverlay": true
+                }),
+            ),
+            (
+                "RASTER-KNOT-1440P-GL",
+                "Tessellated Knot — 1440p Native (OpenGL)",
+                json!({
+                    "scene": "geometry_knot",
+                    "api": "opengl",
+                    "resolution": "2560x1440",
+                    "fullscreen": false,
+                    "quality": "high",
+                    "msaa": 4,
+                    "upscaler": "none",
+                    "renderScalePct": 100,
+                    "sharpness": 0.5,
+                    "vsync": false,
+                    "durationS": 20,
+                    "warmupS": 3,
+                    "showOverlay": true
+                }),
+            ),
+            (
+                "RASTER-VOLUMETRIC-4K-FSR",
+                "Volumetric Core — 4K FSR1 Perf (Auto)",
+                json!({
+                    "scene": "shader_tunnel",
+                    "api": "auto",
+                    "resolution": "3840x2160",
+                    "fullscreen": false,
+                    "quality": "high",
+                    "msaa": 1,
+                    "upscaler": "fsr1",
+                    "renderScalePct": 50,
+                    "sharpness": 0.5,
+                    "vsync": false,
+                    "durationS": 20,
+                    "warmupS": 3,
+                    "showOverlay": true
+                }),
+            ),
+            (
+                "RASTER-PBR-1080P-AUTO",
+                "PBR Monolith Array — 1080p Native (Auto)",
+                json!({
+                    "scene": "pbr_grid",
+                    "api": "auto",
+                    "resolution": "1920x1080",
+                    "fullscreen": false,
+                    "quality": "high",
+                    "msaa": 4,
+                    "upscaler": "none",
+                    "renderScalePct": 100,
+                    "sharpness": 0.5,
+                    "vsync": false,
+                    "durationS": 20,
+                    "warmupS": 3,
+                    "showOverlay": true
+                }),
+            ),
+        ]
+    }
+
     fn seed_defaults(&self) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
 
@@ -549,126 +668,9 @@ impl Database {
             .map_err(|e| e.to_string())?;
 
         if native_seeded == 0 {
-            let native_presets = vec![
-                (
-                    "RASTER-FUR-1440P-VK",
-                    "Fur Torus — 1440p Native (Vulkan)",
-                    json!({
-                        "scene": "fur_torus",
-                        "api": "vulkan",
-                        "resolution": "2560x1440",
-                        "fullscreen": false,
-                        "quality": "high",
-                        "msaa": 4,
-                        "upscaler": "none",
-                        "renderScalePct": 100,
-                        "sharpness": 0.5,
-                        "vsync": false,
-                        "durationS": 20,
-                        "warmupS": 3,
-                        "showOverlay": true
-                    }),
-                ),
-                (
-                    "RASTER-FUR-4K-DX12",
-                    "Fur Torus — 4K Native (DirectX 12)",
-                    json!({
-                        "scene": "fur_torus",
-                        "api": "dx12",
-                        "resolution": "3840x2160",
-                        "fullscreen": false,
-                        "quality": "ultra",
-                        "msaa": 1,
-                        "upscaler": "none",
-                        "renderScalePct": 100,
-                        "sharpness": 0.5,
-                        "vsync": false,
-                        "durationS": 20,
-                        "warmupS": 3,
-                        "showOverlay": true
-                    }),
-                ),
-                (
-                    "RASTER-FUR-4K-FSR-VK",
-                    "Fur Torus — 4K FSR1 Quality (Vulkan)",
-                    json!({
-                        "scene": "fur_torus",
-                        "api": "vulkan",
-                        "resolution": "3840x2160",
-                        "fullscreen": false,
-                        "quality": "ultra",
-                        "msaa": 1,
-                        "upscaler": "fsr1",
-                        "renderScalePct": 67,
-                        "sharpness": 0.5,
-                        "vsync": false,
-                        "durationS": 20,
-                        "warmupS": 3,
-                        "showOverlay": true
-                    }),
-                ),
-                (
-                    "RASTER-KNOT-1440P-GL",
-                    "Tessellated Knot — 1440p Native (OpenGL)",
-                    json!({
-                        "scene": "geometry_knot",
-                        "api": "opengl",
-                        "resolution": "2560x1440",
-                        "fullscreen": false,
-                        "quality": "high",
-                        "msaa": 4,
-                        "upscaler": "none",
-                        "renderScalePct": 100,
-                        "sharpness": 0.5,
-                        "vsync": false,
-                        "durationS": 20,
-                        "warmupS": 3,
-                        "showOverlay": true
-                    }),
-                ),
-                (
-                    "RASTER-VOLUMETRIC-4K-FSR",
-                    "Volumetric Core — 4K FSR1 Perf (Auto)",
-                    json!({
-                        "scene": "shader_tunnel",
-                        "api": "auto",
-                        "resolution": "3840x2160",
-                        "fullscreen": false,
-                        "quality": "high",
-                        "msaa": 1,
-                        "upscaler": "fsr1",
-                        "renderScalePct": 50,
-                        "sharpness": 0.5,
-                        "vsync": false,
-                        "durationS": 20,
-                        "warmupS": 3,
-                        "showOverlay": true
-                    }),
-                ),
-                (
-                    "RASTER-PBR-1080P-AUTO",
-                    "PBR Monolith Array — 1080p Native (Auto)",
-                    json!({
-                        "scene": "pbr_grid",
-                        "api": "auto",
-                        "resolution": "1920x1080",
-                        "fullscreen": false,
-                        "quality": "high",
-                        "msaa": 4,
-                        "upscaler": "none",
-                        "renderScalePct": 100,
-                        "sharpness": 0.5,
-                        "vsync": false,
-                        "durationS": 20,
-                        "warmupS": 3,
-                        "showOverlay": true
-                    }),
-                ),
-            ];
-
-            for (id, name, cfg) in native_presets {
+            for (id, name, cfg) in Self::built_in_native_gaming_presets() {
                 conn.execute(
-                    "INSERT OR IGNORE INTO suite_presets (id, module_type, preset_name, config_json, is_locked, schema_version) VALUES (?1, 'gaming', ?2, ?3, 0, 1)",
+                    "INSERT OR IGNORE INTO suite_presets (id, module_type, preset_name, config_json, is_locked, is_archived, schema_version) VALUES (?1, 'gaming', ?2, ?3, 0, 0, 1)",
                     params![id, name, cfg.to_string()],
                 )
                 .map_err(|e| e.to_string())?;
@@ -679,6 +681,14 @@ impl Database {
             )
             .map_err(|e| e.to_string())?;
         }
+
+        // Always ensure the import-only PresentMon CSV target preset exists.
+        conn.execute(
+            "INSERT OR IGNORE INTO suite_presets (id, module_type, preset_name, config_json, is_locked, is_archived, schema_version)
+             VALUES ('IMPORT-GAME-CSV', 'gaming', 'External Game Capture (PresentMon CSV)', ?1, 0, 0, 1)",
+            params![json!({"importOnly": true, "captureMode": "imported"}).to_string()],
+        )
+        .map_err(|e| e.to_string())?;
 
         let settings_exists: i64 = conn
             .query_row(
@@ -1915,36 +1925,47 @@ impl Database {
                         "tok/s",
                         true,
                         "tok/s/W",
-                        backend_for(&baseline_profile.gpu_vendor, baseline_profile.gpu_fp8_native, false),
-                        backend_for(&challenger_profile.gpu_vendor, challenger_profile.gpu_fp8_native, false),
+                        backend_for(&baseline_profile.gpu_vendor, baseline_profile.gpu_fp8_native, false).to_string(),
+                        backend_for(&challenger_profile.gpu_vendor, challenger_profile.gpu_fp8_native, false).to_string(),
                     ),
                     ModuleType::Comfyui => (
                         "Wall Time",
                         "s",
                         false,
                         "img/Wh",
-                        backend_for(&baseline_profile.gpu_vendor, baseline_profile.gpu_fp8_native, true),
-                        backend_for(&challenger_profile.gpu_vendor, challenger_profile.gpu_fp8_native, true),
+                        backend_for(&baseline_profile.gpu_vendor, baseline_profile.gpu_fp8_native, true).to_string(),
+                        backend_for(&challenger_profile.gpu_vendor, challenger_profile.gpu_fp8_native, true).to_string(),
                     ),
                     ModuleType::Gaming => {
-                        let api_str = serde_json::from_str::<serde_json::Value>(&preset.config_json)
-                            .ok()
-                            .and_then(|v| v.get("api").and_then(|a| a.as_str()).map(str::to_string))
-                            .unwrap_or_default();
-                        let api_enum = crate::native_bench::GraphicsApi::from_str_lossy(&api_str);
-                        let label_for = |vendor: &str| -> &'static str {
-                            match api_enum {
-                                crate::native_bench::GraphicsApi::Vulkan => "Vulkan",
-                                crate::native_bench::GraphicsApi::Dx12 => "DirectX 12",
-                                crate::native_bench::GraphicsApi::Opengl => "OpenGL",
-                                crate::native_bench::GraphicsApi::Metal => "Metal",
-                                crate::native_bench::GraphicsApi::Auto => {
-                                    if vendor.eq_ignore_ascii_case("Apple") {
-                                        "Metal"
-                                    } else {
-                                        "DX12 / Vulkan"
+                        let apis_for = |profile_id: &str| -> String {
+                            let conn = match self.conn.lock() {
+                                Ok(c) => c,
+                                Err(_) => return "Unknown".to_string(),
+                            };
+                            let mut apis = Vec::new();
+                            if let Ok(mut stmt) = conn.prepare(
+                                "SELECT DISTINCT gc.api
+                                 FROM gaming_captures gc
+                                 JOIN benchmark_runs r ON r.id = gc.run_id
+                                 WHERE r.profile_id = ?1
+                                   AND r.preset_id = ?2
+                                   AND r.is_warmup = 0
+                                   AND r.status = 'completed'
+                                 ORDER BY gc.api ASC",
+                            ) {
+                                if let Ok(rows) = stmt.query_map(params![profile_id, preset.id], |r| r.get::<_, String>(0)) {
+                                    for a in rows.flatten() {
+                                        let t = a.trim();
+                                        if !t.is_empty() {
+                                            apis.push(t.to_string());
+                                        }
                                     }
                                 }
+                            }
+                            match apis.len() {
+                                0 => "Unknown".to_string(),
+                                1 => apis.remove(0),
+                                _ => format!("Mixed ({})", apis.join(" / ")),
                             }
                         };
                         (
@@ -1952,8 +1973,8 @@ impl Database {
                             "FPS",
                             true,
                             "FPS/W",
-                            label_for(&baseline_profile.gpu_vendor),
-                            label_for(&challenger_profile.gpu_vendor),
+                            apis_for(baseline_id),
+                            apis_for(challenger_id),
                         )
                     }
                 };
@@ -1993,8 +2014,8 @@ impl Database {
                 baseline_cv_pct: a_stats.cv_pct,
                 challenger_cv_pct: b_stats.cv_pct,
                 unstable_flag: a_stats.is_unstable || b_stats.is_unstable,
-                baseline_backend: a_backend.to_string(),
-                challenger_backend: b_backend.to_string(),
+                baseline_backend: a_backend,
+                challenger_backend: b_backend,
             });
         }
 
@@ -2107,6 +2128,22 @@ impl Database {
                     params![id, module_type, name, cfg],
                 )
                 .map_err(|e| e.to_string())?;
+            }
+            for (id, name, cfg) in Self::built_in_native_gaming_presets() {
+                if matches!(
+                    id,
+                    "RASTER-FUR-1440P-VK"
+                        | "RASTER-FUR-4K-DX12"
+                        | "RASTER-FUR-4K-FSR-VK"
+                        | "RASTER-KNOT-1440P-GL"
+                ) {
+                    conn.execute(
+                        "INSERT OR IGNORE INTO suite_presets (id, module_type, preset_name, config_json, is_locked, is_archived, schema_version)
+                         VALUES (?1, 'gaming', ?2, ?3, 0, 0, 1)",
+                        params![id, name, cfg.to_string()],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
             }
         }
         let llm_pairs = vec![
@@ -2462,8 +2499,13 @@ mod tests {
         let profiles = db.list_profiles().unwrap();
         assert_eq!(profiles.len(), 0);
         let presets = db.list_presets().unwrap();
-        assert_eq!(presets.len(), 6);
-        assert!(presets.iter().all(|p| p.module_type == ModuleType::Gaming && p.id.starts_with("RASTER-")));
+        assert_eq!(presets.len(), 7);
+        assert!(presets.iter().all(|p| p.module_type == ModuleType::Gaming));
+        assert_eq!(
+            presets.iter().filter(|p| p.id.starts_with("RASTER-")).count(),
+            6
+        );
+        assert!(presets.iter().any(|p| p.id == "IMPORT-GAME-CSV"));
         assert_eq!(db.list_preswap_steps().unwrap().len(), 7);
     }
 
@@ -2783,5 +2825,102 @@ mod tests {
         assert!(cross.fairness_warnings.iter().any(|w| w.contains("System RAM mismatch")));
         assert!(cross.fairness_warnings.iter().any(|w| w.contains("Resizable BAR mismatch")));
         assert!(cross.fairness_warnings.iter().any(|w| w.contains("OS mismatch")));
+    }
+
+    #[test]
+    fn derives_gaming_comparison_backend_labels_from_actual_captures() {
+        let db = Database::open_in_memory().unwrap();
+        let a = db.create_profile(sample_profile_input("Card A")).unwrap();
+        let b = db.create_profile(sample_profile_input("Card B")).unwrap();
+        let now = Utc::now().to_rfc3339();
+
+        let insert = |run_id: &str, profile_id: &str, api: &str, fps: f64| {
+            db.insert_run(&BenchmarkRun {
+                id: run_id.into(),
+                profile_id: profile_id.into(),
+                preset_id: "RASTER-PBR-1080P-AUTO".into(),
+                status: RunStatus::Completed,
+                is_warmup: false,
+                iteration_index: 1,
+                started_at_utc: now.clone(),
+                ended_at_utc: Some(now.clone()),
+                idle_power_w: Some(25.0),
+                idle_temp_c: Some(40.0),
+                error_message: None,
+            })
+            .unwrap();
+            db.insert_gaming_capture(&GamingCapture {
+                id: 0,
+                run_id: run_id.into(),
+                game_title: "PBR Monolith Array".into(),
+                api: api.into(),
+                resolution: "1920x1080".into(),
+                preset_label: "High".into(),
+                upscaler_mode: "Native (100%)".into(),
+                rt_enabled: false,
+                capture_mode: "automated".into(),
+                duration_s: 20.0,
+                frame_count: 2000,
+                avg_fps: fps,
+                low_1pct_fps: fps * 0.8,
+                low_01pct_fps: fps * 0.7,
+                p50_ms: 1000.0 / fps,
+                p95_ms: 1000.0 / (fps * 0.9),
+                p99_ms: 1000.0 / (fps * 0.8),
+                p999_ms: 1000.0 / (fps * 0.7),
+                gpu_busy_pct: 95.0,
+                stutter_count: 0,
+                avg_power_w: 200.0,
+                fps_per_watt: fps / 200.0,
+                raw_csv_path: "test.csv".into(),
+                scene_id: Some("pbr_grid".into()),
+                adapter_name: Some("Test GPU".into()),
+                render_resolution: Some("1920x1080".into()),
+                msaa_samples: Some(4),
+                vsync_enabled: Some(false),
+            })
+            .unwrap();
+        };
+
+        insert("auto-a-1", &a.id, "DirectX 12", 100.0);
+        insert("auto-b-1", &b.id, "DirectX 12", 120.0);
+        insert("auto-b-2", &b.id, "Vulkan", 130.0);
+
+        let report = db.build_comparison_report(&a.id, &b.id).unwrap();
+        let row = report
+            .rows
+            .iter()
+            .find(|r| r.preset_id == "RASTER-PBR-1080P-AUTO")
+            .expect("comparison row for RASTER-PBR-1080P-AUTO");
+        assert_eq!(row.baseline_backend, "DirectX 12");
+        assert_eq!(row.challenger_backend, "Mixed (DirectX 12 / Vulkan)");
+    }
+
+    #[test]
+    fn seed_demo_ab_dataset_restores_deleted_gaming_preset() {
+        let db = Database::open_in_memory().unwrap();
+        db.delete_preset("RASTER-FUR-1440P-VK").unwrap();
+        assert!(db.get_preset("RASTER-FUR-1440P-VK").is_err());
+
+        let now = Utc::now().to_rfc3339();
+        {
+            let conn = db.conn.lock().unwrap();
+            for (id, label) in [
+                ("card-a-rx6950xt", "RX 6950 XT"),
+                ("card-b-rtx4080s", "RTX 4080 Super"),
+            ] {
+                conn.execute(
+                    "INSERT INTO hardware_profiles (
+                        id, label, gpu_vendor, gpu_name, vram_mb, driver_version, cpu_name, ram_gb,
+                        rebar_enabled, hags_enabled, monitor_config_json, created_at
+                     ) VALUES (?1, ?2, 'AMD', 'GPU', 16384, 'test', 'CPU', 32, 1, 1, '{}', ?3)",
+                    params![id, label, now],
+                )
+                .unwrap();
+            }
+        }
+        let created = db.seed_demo_ab_dataset().unwrap();
+        assert!(created >= 30);
+        assert!(db.get_preset("RASTER-FUR-1440P-VK").is_ok());
     }
 }

@@ -112,6 +112,18 @@ function clampInt(raw: unknown, fallback: number, min: number, max: number): num
   return Math.min(max, Math.max(min, n))
 }
 
+const NATIVE_SCENES = new Set(['fur_torus', 'geometry_knot', 'shader_tunnel', 'pbr_grid'])
+
+export function isNativeRasterPreset(configJson: string): boolean {
+  try {
+    const cfg = JSON.parse(configJson) as Record<string, unknown>
+    if (cfg.importOnly === true) return false
+    return typeof cfg.scene === 'string' && NATIVE_SCENES.has(cfg.scene.trim().toLowerCase())
+  } catch {
+    return false
+  }
+}
+
 export function parseNativeBenchConfig(configJson: string): NativeBenchConfig {
   try {
     const cfg = JSON.parse(configJson) as Record<string, unknown>

@@ -18,6 +18,7 @@ import {
   formatAutoBenchmarkName,
   formatUpscalerBadge,
   getApiAvailability,
+  isNativeRasterPreset,
   parseNativeBenchConfig,
 } from '@/utils/gamingBench'
 
@@ -44,6 +45,8 @@ describe('Tach UI & Design System Contracts', () => {
     useBenchStore().catalogTab = 'builder'
     useBenchStore().uacModalOpen = false
     useBenchStore().settingsDirty = false
+    useBenchStore().nativeGraphicsProbe = null
+    useBenchStore().nativeGraphicsProbeError = null
     useBenchStore().registerSettingsSaveHandler(null)
   })
 
@@ -735,7 +738,7 @@ describe('Tach UI & Design System Contracts', () => {
     // Seed a run via PresentMon CSV import
     await store.importPresentMonCsv({
       profileId: store.activeProfileId,
-      presetId: 'RASTER-FUR-1440P-VK',
+      presetId: 'IMPORT-GAME-CSV',
       gameTitle: 'Path of Exile 2 Delete Test',
       api: 'DirectX 12',
       resolution: '3840x2160',
@@ -751,7 +754,7 @@ describe('Tach UI & Design System Contracts', () => {
     await resultsBtn!.trigger('click')
     await flushPromises()
 
-    const runRow = wrapper.findAll('tr').find((tr) => tr.text().includes('RASTER-FUR-1440P-VK'))
+    const runRow = wrapper.findAll('tr').find((tr) => tr.text().includes('IMPORT-GAME-CSV'))
     expect(runRow).toBeTruthy()
     await runRow!.trigger('click')
     await flushPromises()
@@ -771,7 +774,7 @@ describe('Tach UI & Design System Contracts', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('Results & Run History')
-    expect(wrapper.findAll('tr').find((tr) => tr.text().includes('RASTER-FUR-1440P-VK'))).toBeUndefined()
+    expect(wrapper.findAll('tr').find((tr) => tr.text().includes('IMPORT-GAME-CSV'))).toBeUndefined()
   })
 
   it('shows Endpoints in sidebar below the active card and probes on startup and every 60s', async () => {
@@ -1223,5 +1226,108 @@ describe('Tach UI & Design System Contracts', () => {
     if (created) {
       await store.deletePreset(created.id)
     }
+  })
+
+  it('distinguishes native raster presets, hides legacy/import-only entries from Run and Benchmarks, and rejects CSV imports into native presets', async () => {
+    expect(isNativeRasterPreset(JSON.stringify({ scene: 'fur_torus', resolution: '2560x1440' }))).toBe(true)
+    expect(isNativeRasterPreset(JSON.stringify({ importOnly: true, captureMode: 'imported' }))).toBe(false)
+    expect(isNativeRasterPreset(JSON.stringify({ importOnly: true, scene: 'fur_torus' }))).toBe(false)
+    expect(isNativeRasterPreset(JSON.stringify({ gameTitle: 'Legacy Game', api: 'DirectX 12' }))).toBe(false)
+    expect(isNativeRasterPreset('not-json')).toBe(false)
+
+    await expect(
+      bridge.importPresentMonCsv({
+        profileId: 'PROF-RX6950XT',
+        presetId: 'RASTER-FUR-1440P-VK',
+        gameTitle: 'External Game',
+        api: 'DirectX 12',
+        resolution: '2560x1440',
+        presetLabel: 'High',
+        upscalerMode: 'Native (100%)',
+        rtEnabled: false,
+        avgPowerW: 300,
+        csvContent: 'MsBetweenPresents\n12.5\n12.8',
+      })
+    ).rejects.toThrow(/native rasterization benchmark/i)
+
+    const store = useBenchStore()
+    const legacy = await store.createPreset(
+      'gaming',
+      'Legacy External Game Preset',
+      JSON.stringify({ gameTitle: 'Legacy Game', api: 'DirectX 12' })
+    )
+    try {
+      const wrapper = mount(App, { attachTo: document.body })
+      await flushPromises()
+
+      const suiteBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().includes('Benchmarks'))
+      await suiteBtn!.trigger('click')
+      await flushPromises()
+
+      const gamingTab = wrapper.findAll('[role="tab"]').find((el) => el.text().includes('Gaming / Raster'))
+      await gamingTab!.trigger('click')
+      await flushPromises()
+
+      const gamingPanel = wrapper.find('[id$="-panel-gaming"]')
+      expect(gamingPanel.text()).not.toContain('IMPORT-GAME-CSV')
+      expect(gamingPanel.text()).not.toContain('Legacy External Game Preset')
+      expect(gamingPanel.text()).toContain('Fur Torus')
+
+      const runBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().trim().startsWith('Run'))
+      await runBtn!.trigger('click')
+      await flushPromises()
+
+      expect(wrapper.text()).not.toContain('IMPORT-GAME-CSV')
+      expect(wrapper.text()).not.toContain('Legacy External Game Preset')
+    } finally {
+      await store.deletePreset(legacy.id)
+    }
+  })
+
+  it('surfaces graphics backend probe failures in SuiteBuilderView and clears error on retry', async () => {
+    const probeSpy = vi
+      .spyOn(bridge, 'probeNativeGraphicsBackends')
+      .mockRejectedValueOnce(new Error('Probe subprocess timed out (10s)'))
+      .mockResolvedValueOnce({
+        platform: 'linux',
+        recommendedApi: 'vulkan',
+        backends: [
+          {
+            api: 'vulkan',
+            displayName: 'Vulkan',
+            available: true,
+            adapterName: 'Recovered Vulkan GPU',
+            deviceType: 'DiscreteGpu',
+            driver: 'radv',
+            driverInfo: null,
+            supportsTimestamps: true,
+            maxTextureDim: 16384,
+          },
+        ],
+      })
+
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+
+    const suiteBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().includes('Benchmarks'))
+    await suiteBtn!.trigger('click')
+    await flushPromises()
+
+    const gamingTab = wrapper.findAll('[role="tab"]').find((el) => el.text().includes('Gaming / Raster'))
+    await gamingTab!.trigger('click')
+    await flushPromises()
+
+    const gamingPanel = wrapper.find('[id$="-panel-gaming"]')
+    expect(gamingPanel.text()).toContain('Graphics Backend Probe Failed')
+    expect(gamingPanel.text()).toContain('Probe subprocess timed out (10s)')
+    const retryBtn = gamingPanel.findAll('button').find((b) => b.text().includes('Retry Probe'))
+    expect(retryBtn).toBeTruthy()
+
+    await retryBtn!.trigger('click')
+    await flushPromises()
+
+    expect(probeSpy).toHaveBeenCalledTimes(2)
+    expect(gamingPanel.text()).not.toContain('Graphics Backend Probe Failed')
+    expect(gamingPanel.text()).toContain('Recovered Vulkan GPU')
   })
 })

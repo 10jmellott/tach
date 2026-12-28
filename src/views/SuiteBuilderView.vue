@@ -33,6 +33,7 @@ import {
   formatUpscalerBadge,
   getApiAvailability,
   GRAPHICS_APIS,
+  isNativeRasterPreset,
   MSAA_OPTIONS,
   parseNativeBenchConfig,
   RASTER_QUALITIES,
@@ -189,7 +190,9 @@ const imgBenchmarks = computed(() =>
   store.presets.filter((p) => p.moduleType === 'comfyui' && (showArchived.value || !p.isArchived))
 )
 const gamingBenchmarks = computed(() =>
-  store.presets.filter((p) => p.moduleType === 'gaming' && (showArchived.value || !p.isArchived))
+  store.presets.filter(
+    (p) => p.moduleType === 'gaming' && isNativeRasterPreset(p.configJson) && (showArchived.value || !p.isArchived)
+  )
 )
 const archivedLlmCount = computed(() =>
   store.presets.filter((p) => p.moduleType === 'llm' && p.isArchived).length
@@ -198,7 +201,7 @@ const archivedImgCount = computed(() =>
   store.presets.filter((p) => p.moduleType === 'comfyui' && p.isArchived).length
 )
 const archivedGamingCount = computed(() =>
-  store.presets.filter((p) => p.moduleType === 'gaming' && p.isArchived).length
+  store.presets.filter((p) => p.moduleType === 'gaming' && isNativeRasterPreset(p.configJson) && p.isArchived).length
 )
 
 const tabs = computed<TabItem[]>(() => [
@@ -1189,6 +1192,25 @@ async function pingEndpoint() {
                 Re-scan Backends
               </AyuButton>
             </div>
+            <AyuCallout
+              v-if="store.nativeGraphicsProbeError"
+              tone="error"
+              title="Graphics Backend Probe Failed"
+            >
+              <div class="gbs-callout-row">
+                <span>{{ store.nativeGraphicsProbeError }}</span>
+                <AyuButton
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  :loading="store.probingGraphics"
+                  @click="store.probeNativeGraphics(true)"
+                >
+                  <AyuIcon name="refresh" size="sm" />
+                  Retry Probe
+                </AyuButton>
+              </div>
+            </AyuCallout>
             <div v-if="store.nativeGraphicsProbe?.backends.length" class="gbs-backend-grid">
               <div
                 v-for="b in store.nativeGraphicsProbe.backends"
@@ -1209,7 +1231,7 @@ async function pingEndpoint() {
                 </div>
               </div>
             </div>
-            <p v-else class="gbs-muted-sm">
+            <p v-else-if="!store.nativeGraphicsProbeError" class="gbs-muted-sm">
               {{ store.probingGraphics ? 'Scanning native graphics APIs…' : 'Probe pending — click Re-scan Backends to detect Vulkan, DirectX 12, OpenGL, and Metal adapters.' }}
             </p>
           </AyuCard>

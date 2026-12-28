@@ -11,6 +11,7 @@ use super::{
 };
 use crate::stats::compute_gaming_summary;
 use bytemuck::{Pod, Zeroable};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
@@ -73,6 +74,7 @@ struct TimestampSlot {
     read_buf: wgpu::Buffer,
     /// 0 = idle, 1 = waiting for map callback, 2 = mapped ready, 3 = map error
     state: Arc<AtomicU8>,
+    frame_id: Option<u64>,
 }
 
 struct TimestampRing {
@@ -104,6 +106,7 @@ impl TimestampRing {
                     mapped_at_creation: false,
                 }),
                 state: Arc::new(AtomicU8::new(0)),
+                frame_id: None,
             })
             .collect();
         Self {
@@ -114,9 +117,9 @@ impl TimestampRing {
         }
     }
 
-    fn harvest_ready(&mut self, device: &wgpu::Device) -> Option<f64> {
+    fn harvest_ready(&mut self, device: &wgpu::Device) -> Vec<(u64, f64)> {
         let _ = device.poll(wgpu::PollType::Poll);
-        let mut latest_ms = None;
+        let mut ready = Vec::new();
         for slot in &mut self.slots {
             let st = slot.state.load(Ordering::Acquire);
             if st == 2 {
@@ -127,27 +130,32 @@ impl TimestampRing {
                         if t1 >= t0 && self.period_ns > 0.0 {
                             let ms = ((t1 - t0) as f64 * self.period_ns) / 1_000_000.0;
                             if ms.is_finite() && (0.0..10_000.0).contains(&ms) {
-                                latest_ms = Some(ms);
+                                if let Some(fid) = slot.frame_id {
+                                    ready.push((fid, ms));
+                                }
                             }
                         }
                     }
                     drop(data);
                 }
                 slot.read_buf.unmap();
+                slot.frame_id = None;
                 slot.state.store(0, Ordering::Release);
             } else if st == 3 {
+                slot.frame_id = None;
                 slot.state.store(0, Ordering::Release);
             }
         }
-        latest_ms
+        ready
     }
 
-    fn try_begin_slot(&mut self) -> Option<(usize, u32, u32)> {
+    fn try_begin_slot(&mut self, frame_id: u64) -> Option<(usize, u32, u32)> {
         let idx = self.next_slot;
-        let slot = &self.slots[idx];
+        let slot = &mut self.slots[idx];
         if slot.state.load(Ordering::Acquire) != 0 {
             return None;
         }
+        slot.frame_id = Some(frame_id);
         self.next_slot = (self.next_slot + 1) % self.slots.len();
         let q0 = (idx * 2) as u32;
         Some((idx, q0, q0 + 1))
@@ -168,6 +176,21 @@ impl TimestampRing {
             .map_async(wgpu::MapMode::Read, move |res| {
                 flag.store(if res.is_ok() { 2 } else { 3 }, Ordering::Release);
             });
+    }
+}
+
+/// Applies harvested `(frame_id, gpu_active_ms)` timings onto their originating `FrameSample` entries.
+pub fn apply_gpu_timings(
+    samples: &mut [FrameSample],
+    frame_to_sample: &HashMap<u64, usize>,
+    timings: &[(u64, f64)],
+) {
+    for &(fid, ms) in timings {
+        if let Some(&idx) = frame_to_sample.get(&fid) {
+            if let Some(sample) = samples.get_mut(idx) {
+                sample.gpu_active_ms = Some(ms);
+            }
+        }
     }
 }
 
@@ -230,6 +253,23 @@ pub struct NativeRenderer {
     timestamps: Option<TimestampRing>,
 }
 
+fn resolve_effective_msaa(
+    requested_msaa: u32,
+    msaa4_supported: bool,
+    adapter_name: &str,
+) -> Result<u32, String> {
+    if requested_msaa >= 4 {
+        if !msaa4_supported {
+            return Err(format!(
+                "Selected GPU adapter '{adapter_name}' does not support 4x MSAA for benchmark render targets; switch MSAA to 1x (Off) or select another graphics API."
+            ));
+        }
+        Ok(4)
+    } else {
+        Ok(1)
+    }
+}
+
 impl NativeRenderer {
     pub fn new(
         adapter: &wgpu::Adapter,
@@ -247,8 +287,10 @@ impl NativeRenderer {
 
         let color_flags = adapter.get_texture_format_features(OFFSCREEN_FORMAT).flags;
         let depth_flags = adapter.get_texture_format_features(DEPTH_FORMAT).flags;
-        let msaa4_ok = color_flags.sample_count_supported(4) && depth_flags.sample_count_supported(4);
-        let effective_msaa = if config.msaa >= 4 && msaa4_ok { 4 } else { 1 };
+        let adapter_info = adapter.get_info();
+        let msaa4_ok = (cfg!(test) && adapter_info.backend == wgpu::Backend::Noop)
+            || (color_flags.sample_count_supported(4) && depth_flags.sample_count_supported(4));
+        let effective_msaa = resolve_effective_msaa(config.msaa, msaa4_ok, &adapter_info.name)?;
         let target_is_srgb = matches!(
             target_format,
             wgpu::TextureFormat::Rgba8UnormSrgb | wgpu::TextureFormat::Bgra8UnormSrgb
@@ -954,8 +996,18 @@ impl NativeRenderer {
             .write_buffer(&self.hud_uniform_buf, 0, bytemuck::bytes_of(&uniform));
     }
 
+    /// Blocks briefly for any in-flight GPU timestamp readbacks and harvests all ready timings.
+    pub fn drain_timestamps(&mut self) -> Vec<(u64, f64)> {
+        if let Some(ring) = self.timestamps.as_mut() {
+            let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+            ring.harvest_ready(&self.device)
+        } else {
+            Vec::new()
+        }
+    }
+
     /// Executes all render passes for one frame (Scene -> Upscaler -> Optional Blit -> Optional HUD).
-    /// Returns a non-blocking harvested GPU active time (ms) from an earlier ring-buffered frame when available.
+    /// Returns all ready `(frame_id, gpu_active_ms)` timings harvested from ring-buffered submissions.
     pub fn render_frame(
         &mut self,
         target_view: &wgpu::TextureView,
@@ -963,11 +1015,13 @@ impl NativeRenderer {
         swap_h: u32,
         elapsed_s: f32,
         hud_update: Option<&HudUpdate>,
-    ) -> Option<f64> {
-        let harvested_gpu_ms = self
+        frame_id: u64,
+    ) -> Vec<(u64, f64)> {
+        let harvested_timings = self
             .timestamps
             .as_mut()
-            .and_then(|ring| ring.harvest_ready(&self.device));
+            .map(|ring| ring.harvest_ready(&self.device))
+            .unwrap_or_default();
 
         self.update_scene_uniform(elapsed_s);
         if let Some(hud) = hud_update {
@@ -1014,15 +1068,22 @@ impl NativeRenderer {
                 label: Some("tach_frame_encoder"),
             });
 
-        let ts_slot = self.timestamps.as_mut().and_then(|ring| ring.try_begin_slot());
+        let ts_slot = self
+            .timestamps
+            .as_mut()
+            .and_then(|ring| ring.try_begin_slot(frame_id));
+
+        let end_on_hud = self.config.show_overlay;
+        let end_on_blit = !end_on_hud && !direct_to_swap;
+        let end_on_upscale = !end_on_hud && direct_to_swap;
 
         // Pass 1: 3D scene rasterization at exact internal render resolution
         {
-            let ts_writes = ts_slot.and_then(|(_, q0, q1)| {
+            let ts_writes = ts_slot.and_then(|(_, q0, _)| {
                 self.timestamps.as_ref().map(|ring| wgpu::RenderPassTimestampWrites {
                     query_set: &ring.query_set,
                     beginning_of_pass_write_index: Some(q0),
-                    end_of_pass_write_index: Some(q1),
+                    end_of_pass_write_index: None,
                 })
             });
             let (color_view, resolve_target) = match self.msaa_view.as_ref() {
@@ -1122,6 +1183,17 @@ impl NativeRenderer {
 
         // Pass 2B: Upscaler / sharpening / blit pass
         {
+            let ts_writes = if end_on_upscale {
+                ts_slot.and_then(|(_, _, q1)| {
+                    self.timestamps.as_ref().map(|ring| wgpu::RenderPassTimestampWrites {
+                        query_set: &ring.query_set,
+                        beginning_of_pass_write_index: None,
+                        end_of_pass_write_index: Some(q1),
+                    })
+                })
+            } else {
+                None
+            };
             let (dst_view, pipe) = if direct_to_swap {
                 (target_view, &self.upscale_pipeline_swap)
             } else {
@@ -1139,7 +1211,7 @@ impl NativeRenderer {
                     },
                 })],
                 depth_stencil_attachment: None,
-                timestamp_writes: None,
+                timestamp_writes: ts_writes,
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
@@ -1150,6 +1222,17 @@ impl NativeRenderer {
 
         // Pass 3: Aspect-preserving blit when monitor swapchain size differs from target resolution
         if !direct_to_swap {
+            let ts_writes = if end_on_blit {
+                ts_slot.and_then(|(_, _, q1)| {
+                    self.timestamps.as_ref().map(|ring| wgpu::RenderPassTimestampWrites {
+                        query_set: &ring.query_set,
+                        beginning_of_pass_write_index: None,
+                        end_of_pass_write_index: Some(q1),
+                    })
+                })
+            } else {
+                None
+            };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("tach_present_blit_pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1162,7 +1245,7 @@ impl NativeRenderer {
                     },
                 })],
                 depth_stencil_attachment: None,
-                timestamp_writes: None,
+                timestamp_writes: ts_writes,
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
@@ -1173,6 +1256,17 @@ impl NativeRenderer {
 
         // Pass 4: Optional GPU HUD overlay
         if self.config.show_overlay {
+            let ts_writes = if end_on_hud {
+                ts_slot.and_then(|(_, _, q1)| {
+                    self.timestamps.as_ref().map(|ring| wgpu::RenderPassTimestampWrites {
+                        query_set: &ring.query_set,
+                        beginning_of_pass_write_index: None,
+                        end_of_pass_write_index: Some(q1),
+                    })
+                })
+            } else {
+                None
+            };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("tach_hud_pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1185,7 +1279,7 @@ impl NativeRenderer {
                     },
                 })],
                 depth_stencil_attachment: None,
-                timestamp_writes: None,
+                timestamp_writes: ts_writes,
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
@@ -1204,7 +1298,7 @@ impl NativeRenderer {
             ring.schedule_map(slot_idx);
         }
 
-        harvested_gpu_ms
+        harvested_timings
     }
 }
 
@@ -1321,7 +1415,10 @@ pub fn run_headless_worker(
     let mut last_frame_end = Instant::now();
     let mut last_emit = Instant::now();
     let mut samples: Vec<FrameSample> = Vec::new();
+    let mut frame_to_sample: HashMap<u64, usize> = HashMap::new();
+    let mut measuring_started_emitted = false;
     let mut total_frames = 0u64;
+    let mut next_frame_id = 0u64;
     let target_frames = max_frames.unwrap_or(u64::MAX);
     let warmup_dur = if max_frames.is_some() {
         Duration::ZERO
@@ -1333,6 +1430,10 @@ pub fn run_headless_worker(
     loop {
         let elapsed = start.elapsed();
         let in_warmup = elapsed < warmup_dur;
+        if !in_warmup && !measuring_started_emitted {
+            measuring_started_emitted = true;
+            emit_event(&NativeBenchEvent::MeasuringStarted);
+        }
         let phase = if in_warmup { "WARMUP" } else { "MEASURING" };
         let measured_elapsed = elapsed.saturating_sub(warmup_dur);
         let prog = if in_warmup {
@@ -1364,13 +1465,17 @@ pub fn run_headless_worker(
             progress_frac: prog,
         };
 
-        let gpu_ms = renderer.render_frame(
+        let frame_id = next_frame_id;
+        next_frame_id += 1;
+        let timings = renderer.render_frame(
             &target_view,
             renderer.target_w,
             renderer.target_h,
             elapsed.as_secs_f32(),
             Some(&hud),
+            frame_id,
         );
+        apply_gpu_timings(&mut samples, &frame_to_sample, &timings);
         let _ = renderer.device.poll(wgpu::PollType::wait_indefinitely());
 
         let now = Instant::now();
@@ -1379,10 +1484,12 @@ pub fn run_headless_worker(
         total_frames += 1;
 
         if !in_warmup && dt_ms.is_finite() && dt_ms > 0.0 {
+            let sample_idx = samples.len();
             samples.push(FrameSample {
                 frame_time_ms: dt_ms,
-                gpu_active_ms: gpu_ms,
+                gpu_active_ms: None,
             });
+            frame_to_sample.insert(frame_id, sample_idx);
         }
 
         if now.duration_since(last_emit) >= Duration::from_millis(250) {
@@ -1402,6 +1509,9 @@ pub fn run_headless_worker(
         }
     }
 
+    let final_timings = renderer.drain_timestamps();
+    apply_gpu_timings(&mut samples, &frame_to_sample, &final_timings);
+
     let meta = CsvMeta {
         api_name: api_name.clone(),
         scene_key: config.scene.as_key().to_string(),
@@ -1416,7 +1526,10 @@ pub fn run_headless_worker(
     write_frames_csv(csv_path, &meta, &samples)?;
 
     let fts: Vec<f64> = samples.iter().map(|s| s.frame_time_ms).collect();
-    let gpu_acts: Vec<f64> = samples.iter().filter_map(|s| s.gpu_active_ms).collect();
+    let gpu_acts: Vec<f64> = samples
+        .iter()
+        .map(|s| s.gpu_active_ms.unwrap_or(f64::NAN))
+        .collect();
     let summary = compute_gaming_summary(&fts, &gpu_acts, 0.0);
     let result = NativeBenchResult::from_summary(
         &config,
@@ -1424,6 +1537,8 @@ pub fn run_headless_worker(
         &info.name,
         &info.driver_info,
         supports_ts,
+        renderer.effective_msaa,
+        false,
         csv_path,
         &summary,
     );
@@ -1543,7 +1658,7 @@ mod tests {
                         ),
                         progress_frac: 0.25,
                     };
-                    let _ = renderer.render_frame(&view, 640, 360, 0.5, Some(&hud));
+                    let _ = renderer.render_frame(&view, 640, 360, 0.5, Some(&hud), 0);
                     // Also exercise the aspect-preserving Present Blit path (swap != target)
                     let blit_tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
                         label: Some("tach_test_blit_target"),
@@ -1561,9 +1676,52 @@ mod tests {
                         texture_binding_view_dimension: None,
                     });
                     let blit_view = blit_tex.create_view(&wgpu::TextureViewDescriptor::default());
-                    let _ = renderer.render_frame(&blit_view, 800, 450, 0.75, Some(&hud));
+                    let _ = renderer.render_frame(&blit_view, 800, 450, 0.75, Some(&hud), 1);
                 }
             }
         }
+    }
+
+    #[test]
+    fn applies_gpu_timings_by_frame_id_preserving_nan_pairing() {
+        let mut samples = vec![
+            FrameSample {
+                frame_time_ms: 10.0,
+                gpu_active_ms: None,
+            },
+            FrameSample {
+                frame_time_ms: 20.0,
+                gpu_active_ms: None,
+            },
+            FrameSample {
+                frame_time_ms: 40.0,
+                gpu_active_ms: None,
+            },
+        ];
+        let mut frame_to_sample = HashMap::new();
+        frame_to_sample.insert(10, 0);
+        frame_to_sample.insert(11, 1);
+        frame_to_sample.insert(12, 2);
+
+        // Delayed timing arrives for frame 12 (40ms frame, 20ms GPU = 50% busy), frame 11 missing.
+        apply_gpu_timings(&mut samples, &frame_to_sample, &[(99, 5.0), (12, 20.0)]);
+        assert_eq!(samples[0].gpu_active_ms, None);
+        assert_eq!(samples[1].gpu_active_ms, None);
+        assert_eq!(samples[2].gpu_active_ms, Some(20.0));
+
+        let fts: Vec<f64> = samples.iter().map(|s| s.frame_time_ms).collect();
+        let gpu_acts: Vec<f64> = samples
+            .iter()
+            .map(|s| s.gpu_active_ms.unwrap_or(f64::NAN))
+            .collect();
+        let summary = compute_gaming_summary(&fts, &gpu_acts, 200.0);
+        assert!((summary.gpu_busy_pct - 50.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn rejects_unsupported_4x_msaa_instead_of_silently_downgrading() {
+        assert!(resolve_effective_msaa(4, false, "TestGL").is_err());
+        assert_eq!(resolve_effective_msaa(4, true, "TestVK").unwrap(), 4);
+        assert_eq!(resolve_effective_msaa(1, false, "TestGL").unwrap(), 1);
     }
 }

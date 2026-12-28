@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import hardwareCatalogJson from '../../shared/hardware-catalog.json'
 import { presetHasRandomSeeds } from '@/utils/comfyWorkflow'
+import { isNativeRasterPreset } from '@/utils/gamingBench'
 import type {
   AppSettings,
   ArtifactPreviewPayload,
@@ -184,6 +185,18 @@ const simPresets: SuitePreset[] = [
       durationS: 20,
       warmupS: 3,
       showOverlay: true,
+    }, null, 2),
+  },
+  {
+    id: 'IMPORT-GAME-CSV',
+    moduleType: 'gaming',
+    presetName: 'External Game Capture (PresentMon CSV)',
+    isLocked: false,
+    isArchived: false,
+    schemaVersion: 1,
+    configJson: JSON.stringify({
+      importOnly: true,
+      captureMode: 'imported',
     }, null, 2),
   },
 ]
@@ -996,6 +1009,12 @@ export const bridge = {
 
   async importPresentMonCsv(input: ImportPresentMonInput): Promise<GamingCapture> {
     if (isTauriRuntime()) return invoke('import_presentmon_csv', { ...input })
+    const target = simPresets.find((p) => p.id === input.presetId)
+    if (target && isNativeRasterPreset(target.configJson)) {
+      throw new Error(
+        `Preset '${input.presetId}' is a native rasterization benchmark and cannot receive external PresentMon CSV imports. Select or create an import-only preset instead.`
+      )
+    }
     const lines = input.csvContent.trim().split(/\r?\n/).slice(1).filter(Boolean)
     const fts: number[] = []
     for (const line of lines) {

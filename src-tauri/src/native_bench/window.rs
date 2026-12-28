@@ -1,9 +1,10 @@
-use super::renderer::{build_hud_lines, HudUpdate, NativeRenderer};
+use super::renderer::{apply_gpu_timings, build_hud_lines, HudUpdate, NativeRenderer};
 use super::{
     emit_event, wgpu_backend_display_name, write_frames_csv, CsvMeta, FrameSample,
     NativeBenchConfig, NativeBenchEvent, NativeBenchResult,
 };
 use crate::stats::compute_gaming_summary;
+use std::collections::HashMap;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,10 +27,16 @@ struct BenchWindowState {
     api_name: String,
     present_mode_label: String,
     sync_interval: i32,
+    effective_vsync: bool,
     start_at: Instant,
     last_frame_at: Instant,
     last_emit_at: Instant,
     samples: Vec<FrameSample>,
+    frame_to_sample: HashMap<u64, usize>,
+    next_frame_id: u64,
+    measuring_started_emitted: bool,
+    surface_interrupted: bool,
+    interrupted_since: Option<Instant>,
     total_frames: u64,
     rolling_fps: f64,
     rolling_ft_ms: f64,
@@ -56,10 +63,13 @@ impl BenchApp {
     }
 
     fn complete_run(&mut self, event_loop: &ActiveEventLoop) {
-        let Some(st) = self.state.take() else {
+        let Some(mut st) = self.state.take() else {
             self.finish_with(event_loop, Err("Renderer state missing at completion.".to_string()));
             return;
         };
+
+        let final_timings = st.renderer.drain_timestamps();
+        apply_gpu_timings(&mut st.samples, &st.frame_to_sample, &final_timings);
 
         let meta = CsvMeta {
             api_name: st.api_name.clone(),
@@ -76,7 +86,11 @@ impl BenchApp {
         let write_res = (|| -> Result<NativeBenchResult, String> {
             write_frames_csv(&self.csv_path, &meta, &st.samples)?;
             let fts: Vec<f64> = st.samples.iter().map(|s| s.frame_time_ms).collect();
-            let gpu_acts: Vec<f64> = st.samples.iter().filter_map(|s| s.gpu_active_ms).collect();
+            let gpu_acts: Vec<f64> = st
+                .samples
+                .iter()
+                .map(|s| s.gpu_active_ms.unwrap_or(f64::NAN))
+                .collect();
             let summary = compute_gaming_summary(&fts, &gpu_acts, 0.0);
             let result = NativeBenchResult::from_summary(
                 &self.config,
@@ -84,6 +98,8 @@ impl BenchApp {
                 &st.adapter_name,
                 &st.driver_info,
                 st.renderer.supports_timestamps,
+                st.renderer.effective_msaa,
+                st.effective_vsync,
                 &self.csv_path,
                 &summary,
             );
@@ -99,6 +115,27 @@ impl BenchApp {
         })();
 
         self.finish_with(event_loop, write_res);
+    }
+
+    fn handle_deadline_if_elapsed(&mut self, event_loop: &ActiveEventLoop) -> bool {
+        let Some(st) = self.state.as_ref() else {
+            return false;
+        };
+        let elapsed = st.start_at.elapsed();
+        let warmup_dur = Duration::from_secs(self.config.warmup_s as u64);
+        let measure_dur = Duration::from_secs(self.config.duration_s as u64);
+        if elapsed < warmup_dur || elapsed.saturating_sub(warmup_dur) < measure_dur {
+            return false;
+        }
+        if st.samples.is_empty() {
+            self.finish_with(
+                event_loop,
+                Err("Benchmark window remained minimized or occluded for the entire measurement period.".to_string()),
+            );
+        } else {
+            self.complete_run(event_loop);
+        }
+        true
     }
 
     fn init_surface(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
@@ -170,11 +207,25 @@ impl BenchApp {
         let mut surface_config = surface
             .get_default_config(&adapter, swap_w, swap_h)
             .ok_or_else(|| "Surface is incompatible with selected GPU adapter.".to_string())?;
-        surface_config.present_mode = if self.config.vsync {
-            wgpu::PresentMode::AutoVsync
+
+        let caps = surface.get_capabilities(&adapter);
+        let chosen_mode = if self.config.vsync {
+            [
+                wgpu::PresentMode::Fifo,
+                wgpu::PresentMode::FifoRelaxed,
+                wgpu::PresentMode::AutoVsync,
+            ]
+            .into_iter()
+            .find(|m| caps.present_modes.contains(m))
+            .or_else(|| caps.present_modes.first().copied())
+            .unwrap_or(wgpu::PresentMode::Fifo)
         } else {
-            wgpu::PresentMode::AutoNoVsync
+            [wgpu::PresentMode::Immediate, wgpu::PresentMode::Mailbox]
+                .into_iter()
+                .find(|m| caps.present_modes.contains(m))
+                .unwrap_or(wgpu::PresentMode::Fifo)
         };
+        surface_config.present_mode = chosen_mode;
         surface_config.desired_maximum_frame_latency = 2;
         surface.configure(&device, &surface_config);
 
@@ -189,10 +240,19 @@ impl BenchApp {
 
         let api_name = wgpu_backend_display_name(info.backend).to_string();
         let upscaler_label = self.config.upscaler_summary_label();
-        let (present_mode_label, sync_interval) = if self.config.vsync {
-            ("Fifo / VSync".to_string(), 1)
-        } else {
-            ("Immediate / Unlocked".to_string(), 0)
+        let (present_mode_label, sync_interval, effective_vsync) = match chosen_mode {
+            wgpu::PresentMode::Immediate => ("Immediate / Unlocked".to_string(), 0, false),
+            wgpu::PresentMode::Mailbox => ("Mailbox / Uncapped".to_string(), 0, false),
+            wgpu::PresentMode::FifoRelaxed => ("FifoRelaxed / Adaptive VSync".to_string(), 1, true),
+            _ => (
+                if self.config.vsync {
+                    "Fifo / VSync".to_string()
+                } else {
+                    "Fifo / VSync (Driver Capped)".to_string()
+                },
+                1,
+                true,
+            ),
         };
 
         emit_event(&NativeBenchEvent::Started {
@@ -216,10 +276,16 @@ impl BenchApp {
             api_name,
             present_mode_label,
             sync_interval,
+            effective_vsync,
             start_at: now,
             last_frame_at: now,
             last_emit_at: now,
             samples: Vec::with_capacity(4096),
+            frame_to_sample: HashMap::with_capacity(4096),
+            next_frame_id: 0,
+            measuring_started_emitted: false,
+            surface_interrupted: false,
+            interrupted_since: None,
             total_frames: 0,
             rolling_fps: 0.0,
             rolling_ft_ms: 0.0,
@@ -268,6 +334,8 @@ impl ApplicationHandler for BenchApp {
                         st.surface_config.width = new_size.width;
                         st.surface_config.height = new_size.height;
                         st.surface.configure(&st.renderer.device, &st.surface_config);
+                        st.surface_interrupted = true;
+                        st.interrupted_since.get_or_insert_with(Instant::now);
                     }
                 }
             }
@@ -279,20 +347,40 @@ impl ApplicationHandler for BenchApp {
                     self.finish_with(event_loop, Err("ABORTED".to_string()));
                     return;
                 }
+                if self.handle_deadline_if_elapsed(event_loop) {
+                    return;
+                }
 
                 let mut done = false;
+                let mut interrupt_error: Option<String> = None;
                 if let Some(st) = self.state.as_mut() {
+                    let warmup_dur = Duration::from_secs(self.config.warmup_s as u64);
+                    let measure_dur = Duration::from_secs(self.config.duration_s as u64);
+
                     let frame_tex = match st.surface.get_current_texture() {
                         wgpu::CurrentSurfaceTexture::Success(tex)
                         | wgpu::CurrentSurfaceTexture::Suboptimal(tex) => tex,
-                        wgpu::CurrentSurfaceTexture::Outdated => {
+                        wgpu::CurrentSurfaceTexture::Outdated
+                        | wgpu::CurrentSurfaceTexture::Lost => {
                             st.surface.configure(&st.renderer.device, &st.surface_config);
+                            st.surface_interrupted = true;
+                            st.interrupted_since.get_or_insert_with(Instant::now);
                             return;
                         }
                         wgpu::CurrentSurfaceTexture::Timeout
-                        | wgpu::CurrentSurfaceTexture::Occluded => return,
-                        wgpu::CurrentSurfaceTexture::Lost => {
-                            st.surface.configure(&st.renderer.device, &st.surface_config);
+                        | wgpu::CurrentSurfaceTexture::Occluded => {
+                            st.surface_interrupted = true;
+                            let since = *st.interrupted_since.get_or_insert_with(Instant::now);
+                            let in_warmup = st.start_at.elapsed() < warmup_dur;
+                            if !in_warmup && since.elapsed() >= Duration::from_secs(2) {
+                                interrupt_error = Some(
+                                    "Benchmark window was minimized or occluded during measurement; keep the window visible for an accurate run."
+                                        .to_string(),
+                                );
+                            }
+                            if let Some(err) = interrupt_error.take() {
+                                self.finish_with(event_loop, Err(err));
+                            }
                             return;
                         }
                         wgpu::CurrentSurfaceTexture::Validation => {
@@ -304,10 +392,19 @@ impl ApplicationHandler for BenchApp {
                         }
                     };
 
+                    let recovered_from_interrupt = st.surface_interrupted;
+                    if st.surface_interrupted {
+                        st.surface_interrupted = false;
+                        st.interrupted_since = None;
+                        st.last_frame_at = Instant::now();
+                    }
+
                     let elapsed = st.start_at.elapsed();
-                    let warmup_dur = Duration::from_secs(self.config.warmup_s as u64);
-                    let measure_dur = Duration::from_secs(self.config.duration_s as u64);
                     let in_warmup = elapsed < warmup_dur;
+                    if !in_warmup && !st.measuring_started_emitted {
+                        st.measuring_started_emitted = true;
+                        emit_event(&NativeBenchEvent::MeasuringStarted);
+                    }
                     let measured_elapsed = elapsed.saturating_sub(warmup_dur);
                     let phase_upper = if in_warmup { "WARMUP" } else { "MEASURING" };
                     let progress_frac = if in_warmup {
@@ -343,13 +440,17 @@ impl ApplicationHandler for BenchApp {
                     let view = frame_tex
                         .texture
                         .create_view(&wgpu::TextureViewDescriptor::default());
-                    let gpu_ms = st.renderer.render_frame(
+                    let frame_id = st.next_frame_id;
+                    st.next_frame_id += 1;
+                    let timings = st.renderer.render_frame(
                         &view,
                         st.surface_config.width,
                         st.surface_config.height,
                         elapsed.as_secs_f32(),
                         hud_update.as_ref(),
+                        frame_id,
                     );
+                    apply_gpu_timings(&mut st.samples, &st.frame_to_sample, &timings);
                     st.renderer.queue.present(frame_tex);
 
                     let now = Instant::now();
@@ -357,7 +458,11 @@ impl ApplicationHandler for BenchApp {
                     st.last_frame_at = now;
                     st.total_frames += 1;
 
-                    if st.total_frames > 1 && dt_ms.is_finite() && dt_ms > 0.0 {
+                    if !recovered_from_interrupt
+                        && st.total_frames > 1
+                        && dt_ms.is_finite()
+                        && dt_ms > 0.0
+                    {
                         st.rolling_ft_ms = if st.rolling_ft_ms > 0.0 {
                             st.rolling_ft_ms * 0.85 + dt_ms * 0.15
                         } else {
@@ -365,10 +470,12 @@ impl ApplicationHandler for BenchApp {
                         };
                         st.rolling_fps = 1000.0 / st.rolling_ft_ms.max(0.01);
                         if !in_warmup {
+                            let sample_idx = st.samples.len();
                             st.samples.push(FrameSample {
                                 frame_time_ms: dt_ms,
-                                gpu_active_ms: gpu_ms,
+                                gpu_active_ms: None,
                             });
+                            st.frame_to_sample.insert(frame_id, sample_idx);
                         }
                     }
 
@@ -406,11 +513,29 @@ impl ApplicationHandler for BenchApp {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.finished {
+            return;
+        }
         if self.abort_flag.load(Ordering::Relaxed) {
             self.finish_with(event_loop, Err("ABORTED".to_string()));
             return;
         }
+        if self.handle_deadline_if_elapsed(event_loop) {
+            return;
+        }
         if let Some(st) = self.state.as_ref() {
+            if st.surface_interrupted {
+                if let Some(since) = st.interrupted_since {
+                    let in_warmup = st.start_at.elapsed() < Duration::from_secs(self.config.warmup_s as u64);
+                    if !in_warmup && since.elapsed() >= Duration::from_secs(2) {
+                        self.finish_with(
+                            event_loop,
+                            Err("Benchmark window was minimized or occluded during measurement; keep the window visible for an accurate run.".to_string()),
+                        );
+                        return;
+                    }
+                }
+            }
             st.window.request_redraw();
         }
     }

@@ -136,7 +136,8 @@ fn fs_main(f: VsOut) -> @location(0) vec4<f32> {
     let n_dot_l = max(dot(n, light_dir), 0.0);
     let wrapped_diff = (dot(n, light_dir) * 0.5 + 0.5);
     let tangent_approx = normalize(cross(n, vec3<f32>(0.0, 1.0, 0.001)));
-    let sin_th = sqrt(max(1.0 - pow(dot(tangent_approx, half_vec), 2.0), 0.0));
+    let th = dot(tangent_approx, half_vec);
+    let sin_th = sqrt(max(1.0 - th * th, 0.0));
     let aniso_spec = pow(sin_th, 18.0) * (0.25 + shell_frac * 0.75);
     let fresnel = pow(1.0 - max(dot(n, view_dir), 0.0), 3.0);
 
@@ -610,7 +611,9 @@ fn fs_fsr1_easu(f: VsOut) -> @location(0) vec4<f32> {
         let rx = dot(d, dir) / lobe_x;
         let ry = dot(d, perp) / lobe_y;
         let d2 = min(rx * rx + ry * ry, 4.0);
-        let w = (25.0 / 16.0 * pow(0.4 * d2 - 1.0, 2.0) - (25.0 / 16.0 - 1.0)) * pow(0.25 * d2 - 1.0, 2.0);
+        let a = 0.4 * d2 - 1.0;
+        let b = 0.25 * d2 - 1.0;
+        let w = (25.0 / 16.0 * (a * a) - (25.0 / 16.0 - 1.0)) * (b * b);
         let wc = select(w, 0.0, d2 >= 4.0);
         color_sum += colors[idx] * wc;
         weight_sum += wc;
@@ -635,7 +638,7 @@ fn fs_fsr1_rcas(f: VsOut) -> @location(0) vec4<f32> {
     let mn = min(e, min(min(b, h), min(d, g)));
     let mx = max(e, max(max(b, h), max(d, g)));
     let hit_min = mn / max(4.0 * mx, vec3<f32>(0.0001));
-    let hit_max = (vec3<f32>(1.0) - mx) / max(4.0 * mn - vec3<f32>(4.0), vec3<f32>(-0.0001));
+    let hit_max = (vec3<f32>(1.0) - mx) / min(4.0 * mn - vec3<f32>(4.0), vec3<f32>(-0.0001));
     let lobe_rgb = max(-hit_min, hit_max);
     let sharp = clamp(u.params.x, 0.0, 1.0);
     let lobe = clamp(max(lobe_rgb.r, max(lobe_rgb.g, lobe_rgb.b)), -0.25, 0.0) * sharp;

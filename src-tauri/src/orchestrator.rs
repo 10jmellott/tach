@@ -3,18 +3,20 @@ use crate::db::Database;
 use crate::llm::run_llm_iteration;
 use crate::models::{
     BenchmarkRun, ComfyUiSample, GamingCapture, LlmRunRequest, LlmSample, ModuleType,
-    OrchestratorState, RunPhase, RunStatus,
+    OrchestratorState, RunPhase, RunStatus, TelemetrySample,
 };
 use crate::native_bench::{runner::run_native_bench_subprocess, NativeBenchConfig, NativeBenchEvent};
 use crate::stats::integrate_energy_wh;
 use crate::telemetry::TelemetryShared;
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
+
+type MeasuredWindow = (Option<DateTime<Utc>>, Option<DateTime<Utc>>);
 
 pub struct Orchestrator {
     pub state: Mutex<OrchestratorState>,
@@ -404,145 +406,183 @@ pub fn start_benchmark_run(
                         }
                     }
                     ModuleType::Gaming => {
-                        let bench_cfg = NativeBenchConfig::from_preset_json(&cfg);
-                        st.current_step = 0;
-                        st.total_steps = bench_cfg.duration_s;
-                        st.latest_fps = None;
-                        st.latest_frame_time_ms = None;
-                        st.updated_at_utc = Utc::now().to_rfc3339();
-                        orch.emit_state(&app, st.clone());
-
-                        let app_evt = app.clone();
-                        let orch_evt = orch.clone();
-                        let mut live_st = st.clone();
-                        match run_native_bench_subprocess(
-                            &db.artifacts_dir,
-                            &run_id,
-                            &bench_cfg,
-                            &orch.abort_flag,
-                            move |evt| match evt {
-                                NativeBenchEvent::Started {
-                                    api,
-                                    adapter,
-                                    render_resolution,
-                                    output_resolution,
-                                    upscaler,
-                                    warmup_s,
-                                    duration_s,
-                                } => {
-                                    let _ = app_evt.emit(
-                                        "run:token",
-                                        format!(
-                                            "[Native {api}] {adapter} | {render_resolution} -> {output_resolution} ({upscaler}) | warmup {warmup_s}s + measure {duration_s}s\n"
-                                        ),
-                                    );
-                                }
-                                NativeBenchEvent::Progress {
-                                    phase,
-                                    elapsed_s,
-                                    total_s,
-                                    fps,
-                                    frame_time_ms,
-                                    frames,
-                                } => {
-                                    live_st.current_step = elapsed_s.round() as u32;
-                                    live_st.total_steps = total_s.round().max(1.0) as u32;
-                                    live_st.latest_fps = Some(fps);
-                                    live_st.latest_frame_time_ms = Some(frame_time_ms);
-                                    live_st.message = format!(
-                                        "Iteration {iter}/{total_iterations} [{phase}] — {fps:.1} FPS ({frame_time_ms:.2} ms, {frames} frames)"
-                                    );
-                                    live_st.updated_at_utc = Utc::now().to_rfc3339();
-                                    orch_evt.emit_state(&app_evt, live_st.clone());
-                                    let _ = app_evt.emit(
-                                        "run:token",
-                                        format!(
-                                            "[{phase}] {elapsed_s:4.1}/{total_s:4.1}s | {fps:6.1} FPS | {frame_time_ms:5.2} ms | {frames} frames\n"
-                                        ),
-                                    );
-                                }
-                                NativeBenchEvent::Completed { result } => {
-                                    let _ = app_evt.emit(
-                                        "run:token",
-                                        format!(
-                                            "[Completed] {:.1} FPS avg | 1% low {:.1} | 0.1% low {:.1} | {} frames\n",
-                                            result.avg_fps,
-                                            result.low_1pct_fps,
-                                            result.low_01pct_fps,
-                                            result.frame_count
-                                        ),
-                                    );
-                                }
-                                NativeBenchEvent::Aborted { reason } => {
-                                    let _ = app_evt.emit("run:token", format!("[Aborted] {reason}\n"));
-                                }
-                                NativeBenchEvent::Error { message } => {
-                                    let _ = app_evt.emit("run:token", format!("[Error] {message}\n"));
-                                }
-                            },
-                        )
-                        .await
-                        {
-                            Ok(result) => {
-                                let tel_power = db
-                                    .get_run_detail(&run_id)
-                                    .ok()
-                                    .and_then(|d| {
-                                        if d.telemetry_samples.is_empty() {
-                                            None
-                                        } else {
-                                            let sum: f64 = d.telemetry_samples.iter().map(|s| s.power_w).sum();
-                                            Some(sum / d.telemetry_samples.len() as f64)
-                                        }
-                                    })
-                                    .or_else(|| telemetry.latest().map(|s| s.power_w))
-                                    .unwrap_or(0.0);
-                                let fps_per_watt = if tel_power > 0.1 {
-                                    result.avg_fps / tel_power
-                                } else {
-                                    0.0
-                                };
-                                st.latest_fps = Some(result.avg_fps);
-                                st.latest_frame_time_ms = Some(result.p50_ms);
-                                st.current_step = bench_cfg.duration_s;
+                        match NativeBenchConfig::try_from_preset_json(&cfg) {
+                            Err(e) => Err(e),
+                            Ok(bench_cfg) => {
+                                st.current_step = 0;
                                 st.total_steps = bench_cfg.duration_s;
+                                st.latest_fps = None;
+                                st.latest_frame_time_ms = None;
                                 st.updated_at_utc = Utc::now().to_rfc3339();
                                 orch.emit_state(&app, st.clone());
 
-                                let capture = GamingCapture {
-                                    id: 0,
-                                    run_id: run_id.clone(),
-                                    game_title: result.scene_label,
-                                    api: result.api_label,
-                                    resolution: result.output_resolution,
-                                    preset_label: result.quality_label,
-                                    upscaler_mode: result.upscaler_label,
-                                    rt_enabled: false,
-                                    capture_mode: "automated".to_string(),
-                                    duration_s: result.duration_s,
-                                    frame_count: result.frame_count,
-                                    avg_fps: result.avg_fps,
-                                    low_1pct_fps: result.low_1pct_fps,
-                                    low_01pct_fps: result.low_01pct_fps,
-                                    p50_ms: result.p50_ms,
-                                    p95_ms: result.p95_ms,
-                                    p99_ms: result.p99_ms,
-                                    p999_ms: result.p999_ms,
-                                    gpu_busy_pct: result.gpu_busy_pct,
-                                    stutter_count: result.stutter_count,
-                                    avg_power_w: tel_power,
-                                    fps_per_watt,
-                                    raw_csv_path: result.csv_path,
-                                    scene_id: Some(result.scene),
-                                    adapter_name: Some(result.adapter_name),
-                                    render_resolution: Some(result.render_resolution),
-                                    msaa_samples: Some(result.msaa_samples as i64),
-                                    vsync_enabled: Some(result.vsync_enabled),
-                                };
-                                db.insert_gaming_capture(&capture).map(|_| ())
+                                let app_evt = app.clone();
+                                let orch_evt = orch.clone();
+                                let mut live_st = st.clone();
+                                let measured_window: Arc<Mutex<MeasuredWindow>> =
+                                    Arc::new(Mutex::new((None, None)));
+                                let win_evt = measured_window.clone();
+                                match run_native_bench_subprocess(
+                                    &db.artifacts_dir,
+                                    &run_id,
+                                    &bench_cfg,
+                                    &orch.abort_flag,
+                                    move |evt| match evt {
+                                        NativeBenchEvent::Started {
+                                            api,
+                                            adapter,
+                                            render_resolution,
+                                            output_resolution,
+                                            upscaler,
+                                            warmup_s,
+                                            duration_s,
+                                        } => {
+                                            if warmup_s == 0 {
+                                                if let Ok(mut w) = win_evt.lock() {
+                                                    if w.0.is_none() {
+                                                        w.0 = Some(Utc::now());
+                                                    }
+                                                }
+                                            }
+                                            let _ = app_evt.emit(
+                                                "run:token",
+                                                format!(
+                                                    "[Native {api}] {adapter} | {render_resolution} -> {output_resolution} ({upscaler}) | warmup {warmup_s}s + measure {duration_s}s\n"
+                                                ),
+                                            );
+                                        }
+                                        NativeBenchEvent::MeasuringStarted => {
+                                            if let Ok(mut w) = win_evt.lock() {
+                                                if w.0.is_none() {
+                                                    w.0 = Some(Utc::now());
+                                                }
+                                            }
+                                        }
+                                        NativeBenchEvent::Progress {
+                                            phase,
+                                            elapsed_s,
+                                            total_s,
+                                            fps,
+                                            frame_time_ms,
+                                            frames,
+                                        } => {
+                                            if phase == "measuring" {
+                                                if let Ok(mut w) = win_evt.lock() {
+                                                    if w.0.is_none() {
+                                                        w.0 = Some(Utc::now());
+                                                    }
+                                                }
+                                            }
+                                            live_st.current_step = elapsed_s.round() as u32;
+                                            live_st.total_steps = total_s.round().max(1.0) as u32;
+                                            live_st.latest_fps = Some(fps);
+                                            live_st.latest_frame_time_ms = Some(frame_time_ms);
+                                            live_st.message = format!(
+                                                "Iteration {iter}/{total_iterations} [{phase}] — {fps:.1} FPS ({frame_time_ms:.2} ms, {frames} frames)"
+                                            );
+                                            live_st.updated_at_utc = Utc::now().to_rfc3339();
+                                            orch_evt.emit_state(&app_evt, live_st.clone());
+                                            let _ = app_evt.emit(
+                                                "run:token",
+                                                format!(
+                                                    "[{phase}] {elapsed_s:4.1}/{total_s:4.1}s | {fps:6.1} FPS | {frame_time_ms:5.2} ms | {frames} frames\n"
+                                                ),
+                                            );
+                                        }
+                                        NativeBenchEvent::Completed { result } => {
+                                            if let Ok(mut w) = win_evt.lock() {
+                                                w.1 = Some(Utc::now());
+                                            }
+                                            let _ = app_evt.emit(
+                                                "run:token",
+                                                format!(
+                                                    "[Completed] {:.1} FPS avg | 1% low {:.1} | 0.1% low {:.1} | {} frames\n",
+                                                    result.avg_fps,
+                                                    result.low_1pct_fps,
+                                                    result.low_01pct_fps,
+                                                    result.frame_count
+                                                ),
+                                            );
+                                        }
+                                        NativeBenchEvent::Aborted { reason } => {
+                                            let _ = app_evt.emit("run:token", format!("[Aborted] {reason}\n"));
+                                        }
+                                        NativeBenchEvent::Error { message } => {
+                                            let _ = app_evt.emit("run:token", format!("[Error] {message}\n"));
+                                        }
+                                    },
+                                )
+                                .await
+                                {
+                                    Ok(result) => {
+                                        telemetry.record_boundary_sample(&app, &db, &settings, &run_id).await;
+                                        let (m_start, m_end) = measured_window
+                                            .lock()
+                                            .map(|w| *w)
+                                            .unwrap_or((None, None));
+                                        let tel_power = db
+                                            .get_run_detail(&run_id)
+                                            .ok()
+                                            .and_then(|d| {
+                                                compute_measured_avg_power_w(
+                                                    &d.telemetry_samples,
+                                                    m_start,
+                                                    m_end,
+                                                )
+                                            })
+                                            .or_else(|| telemetry.latest().map(|s| s.power_w))
+                                            .unwrap_or(0.0);
+                                        let fps_per_watt = if tel_power > 0.1 {
+                                            result.avg_fps / tel_power
+                                        } else {
+                                            0.0
+                                        };
+                                        st.latest_fps = Some(result.avg_fps);
+                                        st.latest_frame_time_ms = Some(result.p50_ms);
+                                        st.current_step = bench_cfg.duration_s;
+                                        st.total_steps = bench_cfg.duration_s;
+                                        st.updated_at_utc = Utc::now().to_rfc3339();
+                                        orch.emit_state(&app, st.clone());
+
+                                        let capture = GamingCapture {
+                                            id: 0,
+                                            run_id: run_id.clone(),
+                                            game_title: result.scene_label,
+                                            api: result.api_label,
+                                            resolution: result.output_resolution,
+                                            preset_label: result.quality_label,
+                                            upscaler_mode: result.upscaler_label,
+                                            rt_enabled: false,
+                                            capture_mode: "automated".to_string(),
+                                            duration_s: result.duration_s,
+                                            frame_count: result.frame_count,
+                                            avg_fps: result.avg_fps,
+                                            low_1pct_fps: result.low_1pct_fps,
+                                            low_01pct_fps: result.low_01pct_fps,
+                                            p50_ms: result.p50_ms,
+                                            p95_ms: result.p95_ms,
+                                            p99_ms: result.p99_ms,
+                                            p999_ms: result.p999_ms,
+                                            gpu_busy_pct: result.gpu_busy_pct,
+                                            stutter_count: result.stutter_count,
+                                            avg_power_w: tel_power,
+                                            fps_per_watt,
+                                            raw_csv_path: result.csv_path,
+                                            scene_id: Some(result.scene),
+                                            adapter_name: Some(result.adapter_name),
+                                            render_resolution: Some(result.render_resolution),
+                                            msaa_samples: Some(result.msaa_samples as i64),
+                                            vsync_enabled: Some(result.vsync_enabled),
+                                        };
+                                        db.insert_gaming_capture(&capture).map(|_| ())
+                                    }
+                                    Err(e) if e == "ABORTED" => {
+                                        orch.abort_flag.store(true, Ordering::SeqCst);
+                                        Err("Run aborted by user or thermal guardrail.".to_string())
+                                    }
+                                    Err(e) => Err(e),
+                                }
                             }
-                            Err(e) if e == "ABORTED" => Err("Run aborted by user or thermal guardrail.".to_string()),
-                            Err(e) => Err(e),
                         }
                     }
                 }
@@ -764,7 +804,7 @@ async fn execute_simulated_iteration(
             })?;
         }
         ModuleType::Gaming => {
-            let bench_cfg = NativeBenchConfig::from_preset_json(cfg);
+            let bench_cfg = NativeBenchConfig::try_from_preset_json(cfg)?;
             let steps = 6u32;
             st.total_steps = steps;
             let avg_fps = (if is_4080 { 164.0 } else { 118.0 }) * (1.0 + jitter);
@@ -824,4 +864,112 @@ async fn execute_simulated_iteration(
         }
     }
     Ok(())
+}
+
+/// Computes time-weighted average board power (W) strictly over `[start_utc, end_utc]`
+/// using trapezoidal energy integration divided by elapsed duration.
+pub(crate) fn compute_measured_avg_power_w(
+    samples: &[TelemetrySample],
+    start_utc: Option<DateTime<Utc>>,
+    end_utc: Option<DateTime<Utc>>,
+) -> Option<f64> {
+    if samples.is_empty() {
+        return None;
+    }
+    let filtered: Vec<TelemetrySample> = match (start_utc, end_utc) {
+        (Some(s), Some(e)) => {
+            let lo = s - chrono::Duration::milliseconds(250);
+            let hi = e + chrono::Duration::milliseconds(250);
+            samples
+                .iter()
+                .filter(|t| {
+                    DateTime::parse_from_rfc3339(&t.timestamp_utc)
+                        .map(|ts| {
+                            let u = ts.with_timezone(&Utc);
+                            u >= lo && u <= hi
+                        })
+                        .unwrap_or(false)
+                })
+                .cloned()
+                .collect()
+        }
+        (Some(s), None) => {
+            let lo = s - chrono::Duration::milliseconds(250);
+            samples
+                .iter()
+                .filter(|t| {
+                    DateTime::parse_from_rfc3339(&t.timestamp_utc)
+                        .map(|ts| ts.with_timezone(&Utc) >= lo)
+                        .unwrap_or(false)
+                })
+                .cloned()
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+
+    let active: &[TelemetrySample] = if !filtered.is_empty() {
+        &filtered
+    } else {
+        samples
+    };
+
+    if active.len() >= 2 {
+        let span_s = (active.last()?.elapsed_ms - active.first()?.elapsed_ms) as f64 / 1000.0;
+        if span_s > 0.05 {
+            let energy_wh = integrate_energy_wh(active);
+            return Some((energy_wh * 3600.0) / span_s);
+        }
+    }
+    Some(active.iter().map(|s| s.power_w).sum::<f64>() / active.len() as f64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_sample(ts: DateTime<Utc>, elapsed_ms: i64, power_w: f64) -> TelemetrySample {
+        TelemetrySample {
+            id: 0,
+            run_id: Some("r1".into()),
+            elapsed_ms,
+            timestamp_utc: ts.to_rfc3339(),
+            provider: "test".into(),
+            gpu_temp_c: 60.0,
+            hotspot_temp_c: 70.0,
+            mem_temp_c: None,
+            power_w,
+            core_clock_mhz: 2000.0,
+            mem_clock_mhz: 1000.0,
+            fan_rpm: None,
+            fan_pct: None,
+            gpu_util_pct: 99.0,
+            vram_used_mb: 2048.0,
+            cpu_temp_c: None,
+            cpu_power_w: None,
+            cpu_util_pct: None,
+            ram_used_gb: None,
+            throttle_flags: 0,
+        }
+    }
+
+    #[test]
+    fn computes_energy_weighted_power_excluding_warmup() {
+        let t0 = Utc::now();
+        let samples = vec![
+            mk_sample(t0, 0, 50.0), // init
+            mk_sample(t0 + chrono::Duration::seconds(2), 2000, 120.0), // warmup
+            mk_sample(t0 + chrono::Duration::seconds(5), 5000, 300.0), // measured start
+            mk_sample(t0 + chrono::Duration::seconds(7), 7000, 320.0), // measured mid
+            mk_sample(t0 + chrono::Duration::seconds(11), 11000, 320.0), // measured end
+        ];
+        let avg = compute_measured_avg_power_w(
+            &samples,
+            Some(t0 + chrono::Duration::seconds(5)),
+            Some(t0 + chrono::Duration::seconds(11)),
+        )
+        .unwrap();
+        // Over [5s..11s] (6s span): [5..7] avg=310 * 2s = 620J, [7..11] avg=320 * 4s = 1280J -> 1900/6 = 316.67W
+        assert!((avg - (1900.0 / 6.0)).abs() < 0.05, "got {avg}");
+    }
 }

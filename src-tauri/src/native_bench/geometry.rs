@@ -326,7 +326,7 @@ pub fn build_geometry_knot(quality: QualityTier) -> (Vec<Vertex3D>, Vec<u32>, Ve
             let b = (iu + 1) * stride + iv;
             let c = (iu + 1) * stride + (iv + 1);
             let d = iu * stride + (iv + 1);
-            indices.extend_from_slice(&[a, b, d, b, c, d]);
+            indices.extend_from_slice(&[a, d, b, b, d, c]);
         }
     }
 
@@ -728,5 +728,28 @@ mod tests {
         assert_eq!(data.len(), (w * h) as usize);
         let lit = data.iter().filter(|&&b| b > 0).count();
         assert!(lit > 300, "font atlas should contain rendered glyphs");
+    }
+
+    #[test]
+    fn knot_core_triangles_have_outward_ccw_winding() {
+        let (v, idx, _) = build_geometry_knot(QualityTier::Low);
+        let core_idx = geometry_knot_core_index_count(QualityTier::Low) as usize;
+        assert!(core_idx > 0 && core_idx.is_multiple_of(3));
+        for tri in idx[..core_idx].as_chunks::<3>().0 {
+            let v0 = &v[tri[0] as usize];
+            let v1 = &v[tri[1] as usize];
+            let v2 = &v[tri[2] as usize];
+            let face_n = cross3(sub3(v1.position, v0.position), sub3(v2.position, v0.position));
+            let avg_n = [
+                (v0.normal[0] + v1.normal[0] + v2.normal[0]) / 3.0,
+                (v0.normal[1] + v1.normal[1] + v2.normal[1]) / 3.0,
+                (v0.normal[2] + v1.normal[2] + v2.normal[2]) / 3.0,
+            ];
+            assert!(
+                dot3(face_n, avg_n) > 0.0,
+                "knot core triangle {:?} wound inward",
+                tri
+            );
+        }
     }
 }

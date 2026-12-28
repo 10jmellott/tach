@@ -14,7 +14,7 @@ import {
 import type { TableColumn, TableRow } from '@10jmellott/ayu-radix/components/Table.vue'
 import { useBenchStore } from '@/composables/useBenchStore'
 import { presetHasRandomSeeds } from '@/utils/comfyWorkflow'
-import { apiLabel, formatUpscalerBadge, parseNativeBenchConfig, sceneLabel } from '@/utils/gamingBench'
+import { apiLabel, formatUpscalerBadge, isNativeRasterPreset, parseNativeBenchConfig, sceneLabel } from '@/utils/gamingBench'
 import TelemetryChart from '@/components/TelemetryChart.vue'
 import type { RunPhase, SuitePreset } from '@/types/bench'
 
@@ -37,7 +37,9 @@ watch(
   () => store.presets,
   (list) => {
     if (selectedLlmIds.value.length || selectedImgIds.value.length || selectedGamingIds.value.length) return
-    const preselected = list.find((p) => p.id === store.selectedPresetId && !p.isArchived)
+    const preselected = list.find(
+      (p) => p.id === store.selectedPresetId && !p.isArchived && (p.moduleType !== 'gaming' || isNativeRasterPreset(p.configJson))
+    )
     if (preselected?.moduleType === 'llm') selectedLlmIds.value = [preselected.id]
     else if (preselected?.moduleType === 'comfyui') selectedImgIds.value = [preselected.id]
     else if (preselected?.moduleType === 'gaming') selectedGamingIds.value = [preselected.id]
@@ -137,7 +139,7 @@ const gamingColumns: TableColumn[] = [
 
 const gamingRows = computed<TableRow[]>(() =>
   store.presets
-    .filter((p) => p.moduleType === 'gaming' && !p.isArchived)
+    .filter((p) => p.moduleType === 'gaming' && !p.isArchived && isNativeRasterPreset(p.configJson))
     .map((p) => {
       const cfg = parseNativeBenchConfig(p.configJson)
       return {
