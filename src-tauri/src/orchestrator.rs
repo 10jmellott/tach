@@ -401,8 +401,8 @@ pub fn start_benchmark_run(
                             move |cur, max| {
                                 let _ = app_prog.emit("run:token", format!("Step {cur}/{max}\n"));
                                 let mut next = live_st_base.clone();
-                                next.current_step = cur.max(0) as u32;
-                                next.total_steps = max.max(1) as u32;
+                                next.current_step = cur;
+                                next.total_steps = max.max(1);
                                 let iter_frac = (cur as f64 / max.max(1) as f64).clamp(0.0, 1.0);
                                 next.progress_pct = (25.0 + (((iter - 1) as f64 + iter_frac) / total_iterations as f64) * 65.0).min(94.0);
                                 next.message = format!(
