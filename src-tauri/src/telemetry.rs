@@ -177,6 +177,7 @@ fn find_nvidia_smi_path(cached: &mut Option<PathBuf>) -> PathBuf {
 }
 
 fn make_command(program: &PathBuf) -> Command {
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut cmd = Command::new(program);
     #[cfg(windows)]
     {
@@ -399,10 +400,8 @@ pub fn parse_lhm_sensors_json(stdout: &str) -> Option<RawGpuReading> {
                     fan_pct = Some(value);
                 }
             }
-            "SmallData" => {
-                if name.contains("gpu memory used") {
-                    vram_used_mb = Some(value);
-                }
+            "SmallData" if name.contains("gpu memory used") => {
+                vram_used_mb = Some(value);
             }
             _ => {}
         }
@@ -570,6 +569,7 @@ pub fn parse_lhm_http_json(stdout: &str) -> Option<RawGpuReading> {
     let mut gpu_util: Option<f64> = None;
     let mut vram_used_mb: Option<f64> = None;
 
+    #[allow(clippy::too_many_arguments)]
     fn walk(
         node: &serde_json::Value,
         in_gpu: bool,
@@ -645,10 +645,8 @@ pub fn parse_lhm_http_json(stdout: &str) -> Option<RawGpuReading> {
                                 *fan_pct = Some(value);
                             }
                         }
-                        "SmallData" => {
-                            if text.contains("gpu memory used") {
-                                *vram_used_mb = Some(value);
-                            }
+                        "SmallData" if text.contains("gpu memory used") => {
+                            *vram_used_mb = Some(value);
                         }
                         _ => {}
                     }

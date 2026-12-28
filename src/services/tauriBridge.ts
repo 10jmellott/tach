@@ -20,6 +20,7 @@ import type {
   HardwareProfile,
   ImportPresentMonInput,
   ModuleType,
+  NativeGraphicsProbeReport,
   OllamaPullProgress,
   OrchestratorState,
   PresetComparisonRow,
@@ -48,75 +49,141 @@ const simProfiles: HardwareProfile[] = []
 
 const simPresets: SuitePreset[] = [
   {
-    id: 'GAME-POE2-4K',
+    id: 'RASTER-FUR-1440P-VK',
     moduleType: 'gaming',
-    presetName: 'Path of Exile 2 — 4K Native',
-    isLocked: true,
+    presetName: 'Fur Torus — 1440p Native (Vulkan)',
+    isLocked: false,
     isArchived: false,
     schemaVersion: 1,
     configJson: JSON.stringify({
-      gameTitle: 'Path of Exile 2',
-      api: 'DX12 / Vulkan',
-      resolution: '3840x2160',
-      presetLabel: 'High',
-      upscalerMode: 'Native (100%)',
-      rtEnabled: false,
-      captureMode: 'hotkey',
-      focus: 'High particle load, compute & geometry stress loop.',
-    }, null, 2),
-  },
-  {
-    id: 'GAME-CP2077-4K',
-    moduleType: 'gaming',
-    presetName: 'Cyberpunk 2077 — 4K RT Ultra',
-    isLocked: true,
-    isArchived: false,
-    schemaVersion: 1,
-    configJson: JSON.stringify({
-      gameTitle: 'Cyberpunk 2077',
-      api: 'DirectX 12',
-      resolution: '3840x2160',
-      presetLabel: 'Ultra',
-      upscalerMode: 'Native (isolated from FSR/DLSS)',
-      rtEnabled: true,
-      captureMode: 'automated',
-      focus: 'AAA raster baseline vs heavy hardware BVH ray tracing.',
-    }, null, 2),
-  },
-  {
-    id: 'GAME-BMW-1440P',
-    moduleType: 'gaming',
-    presetName: 'Black Myth: Wukong — 1440p UE5',
-    isLocked: true,
-    isArchived: false,
-    schemaVersion: 1,
-    configJson: JSON.stringify({
-      gameTitle: 'Black Myth: Wukong',
-      api: 'DirectX 12',
+      scene: 'fur_torus',
+      api: 'vulkan',
       resolution: '2560x1440',
-      presetLabel: 'Cinematic',
-      upscalerMode: 'Fixed 75%',
-      rtEnabled: true,
-      captureMode: 'automated',
-      focus: 'UE5 Nanite geometry and Lumen hardware traversal.',
+      fullscreen: false,
+      quality: 'high',
+      msaa: 4,
+      upscaler: 'none',
+      renderScalePct: 100,
+      sharpness: 0.5,
+      vsync: false,
+      durationS: 20,
+      warmupS: 3,
+      showOverlay: true,
     }, null, 2),
   },
   {
-    id: 'GAME-CS2-1440P',
+    id: 'RASTER-FUR-4K-DX12',
     moduleType: 'gaming',
-    presetName: 'Counter-Strike 2 — 1440p Native',
-    isLocked: true,
+    presetName: 'Fur Torus — 4K Native (DirectX 12)',
+    isLocked: false,
     isArchived: false,
     schemaVersion: 1,
     configJson: JSON.stringify({
-      gameTitle: 'Counter-Strike 2',
-      api: 'Vulkan / DX11',
+      scene: 'fur_torus',
+      api: 'dx12',
+      resolution: '3840x2160',
+      fullscreen: false,
+      quality: 'ultra',
+      msaa: 1,
+      upscaler: 'none',
+      renderScalePct: 100,
+      sharpness: 0.5,
+      vsync: false,
+      durationS: 20,
+      warmupS: 3,
+      showOverlay: true,
+    }, null, 2),
+  },
+  {
+    id: 'RASTER-FUR-4K-FSR-VK',
+    moduleType: 'gaming',
+    presetName: 'Fur Torus — 4K FSR1 Quality (Vulkan)',
+    isLocked: false,
+    isArchived: false,
+    schemaVersion: 1,
+    configJson: JSON.stringify({
+      scene: 'fur_torus',
+      api: 'vulkan',
+      resolution: '3840x2160',
+      fullscreen: false,
+      quality: 'ultra',
+      msaa: 1,
+      upscaler: 'fsr1',
+      renderScalePct: 67,
+      sharpness: 0.5,
+      vsync: false,
+      durationS: 20,
+      warmupS: 3,
+      showOverlay: true,
+    }, null, 2),
+  },
+  {
+    id: 'RASTER-KNOT-1440P-GL',
+    moduleType: 'gaming',
+    presetName: 'Tessellated Knot — 1440p Native (OpenGL)',
+    isLocked: false,
+    isArchived: false,
+    schemaVersion: 1,
+    configJson: JSON.stringify({
+      scene: 'geometry_knot',
+      api: 'opengl',
       resolution: '2560x1440',
-      presetLabel: 'High',
-      upscalerMode: 'Native (100%)',
-      rtEnabled: false,
-      captureMode: 'hotkey',
-      focus: 'High frame rate, CPU-GPU balance, frame-time latency.',
+      fullscreen: false,
+      quality: 'high',
+      msaa: 4,
+      upscaler: 'none',
+      renderScalePct: 100,
+      sharpness: 0.5,
+      vsync: false,
+      durationS: 20,
+      warmupS: 3,
+      showOverlay: true,
+    }, null, 2),
+  },
+  {
+    id: 'RASTER-VOLUMETRIC-4K-FSR',
+    moduleType: 'gaming',
+    presetName: 'Volumetric Core — 4K FSR1 Perf (Auto)',
+    isLocked: false,
+    isArchived: false,
+    schemaVersion: 1,
+    configJson: JSON.stringify({
+      scene: 'shader_tunnel',
+      api: 'auto',
+      resolution: '3840x2160',
+      fullscreen: false,
+      quality: 'high',
+      msaa: 1,
+      upscaler: 'fsr1',
+      renderScalePct: 50,
+      sharpness: 0.5,
+      vsync: false,
+      durationS: 20,
+      warmupS: 3,
+      showOverlay: true,
+    }, null, 2),
+  },
+  {
+    id: 'RASTER-PBR-1080P-AUTO',
+    moduleType: 'gaming',
+    presetName: 'PBR Monolith Array — 1080p Native (Auto)',
+    isLocked: false,
+    isArchived: false,
+    schemaVersion: 1,
+    configJson: JSON.stringify({
+      scene: 'pbr_grid',
+      api: 'auto',
+      resolution: '1920x1080',
+      fullscreen: false,
+      quality: 'high',
+      msaa: 4,
+      upscaler: 'none',
+      renderScalePct: 100,
+      sharpness: 0.5,
+      vsync: false,
+      durationS: 20,
+      warmupS: 3,
+      showOverlay: true,
     }, null, 2),
   },
 ]
@@ -176,10 +243,10 @@ const SIM_PAIRS: SimComparisonSeed[] = [
   { presetId: 'IMG-FLUX3-Klein-Gen', presetName: 'FLUX 3 Image Klein (5.6B INT8)', moduleType: 'comfyui', metricLabel: 'Wall Time', unit: 's', higherIsBetter: false, aVal: 19.4, bVal: 8.2, aEff: 0.58, bEff: 1.61, effLabel: 'img/Wh', aCv: 2.2, bCv: 1.1, aBackend: 'ROCm (BF16)', bBackend: 'CUDA (INT8)' },
   { presetId: 'IMG-Krea2-Turbo-Photo', presetName: 'Krea 2 Turbo (12B DiT FP8)', moduleType: 'comfyui', metricLabel: 'Wall Time', unit: 's', higherIsBetter: false, aVal: 26.8, bVal: 9.4, aEff: 0.41, bEff: 1.41, effLabel: 'img/Wh', aCv: 2.7, bCv: 1.4, aBackend: 'ROCm (BF16 fallback)', bBackend: 'CUDA (Native FP8)' },
   { presetId: 'IMG-QwenImage21-Text', presetName: 'Qwen-Image-2.1 (7B+8B INT8)', moduleType: 'comfyui', metricLabel: 'Wall Time', unit: 's', higherIsBetter: false, aVal: 38.5, bVal: 16.7, aEff: 0.29, bEff: 0.81, effLabel: 'img/Wh', aCv: 2.0, bCv: 1.2, aBackend: 'ROCm (BF16)', bBackend: 'CUDA (INT8)' },
-  { presetId: 'GAME-POE2-4K', presetName: 'Path of Exile 2 — 4K Native', moduleType: 'gaming', metricLabel: 'Average FPS', unit: 'FPS', higherIsBetter: true, aVal: 78.4, bVal: 114.2, aEff: 0.24, bEff: 0.42, effLabel: 'FPS/W', aCv: 2.1, bCv: 1.6, aBackend: 'DX12', bBackend: 'DX12' },
-  { presetId: 'GAME-CP2077-4K', presetName: 'Cyberpunk 2077 — 4K RT Ultra', moduleType: 'gaming', metricLabel: 'Average FPS', unit: 'FPS', higherIsBetter: true, aVal: 34.2, bVal: 68.5, aEff: 0.10, bEff: 0.24, effLabel: 'FPS/W', aCv: 1.5, bCv: 1.2, aBackend: 'DX12', bBackend: 'DX12' },
-  { presetId: 'GAME-BMW-1440P', presetName: 'Black Myth: Wukong — 1440p UE5', moduleType: 'gaming', metricLabel: 'Average FPS', unit: 'FPS', higherIsBetter: true, aVal: 62.1, bVal: 98.7, aEff: 0.19, bEff: 0.37, effLabel: 'FPS/W', aCv: 1.9, bCv: 1.3, aBackend: 'DX12', bBackend: 'DX12' },
-  { presetId: 'GAME-CS2-1440P', presetName: 'Counter-Strike 2 — 1440p Native', moduleType: 'gaming', metricLabel: 'Average FPS', unit: 'FPS', higherIsBetter: true, aVal: 242.0, bVal: 318.0, aEff: 0.85, bEff: 1.37, effLabel: 'FPS/W', aCv: 2.8, bCv: 1.7, aBackend: 'Vulkan', bBackend: 'Vulkan' },
+  { presetId: 'RASTER-FUR-1440P-VK', presetName: 'Fur Torus — 1440p Native (Vulkan)', moduleType: 'gaming', metricLabel: 'Average FPS', unit: 'FPS', higherIsBetter: true, aVal: 118.4, bVal: 174.2, aEff: 0.36, bEff: 0.64, effLabel: 'FPS/W', aCv: 1.5, bCv: 1.2, aBackend: 'Vulkan', bBackend: 'Vulkan' },
+  { presetId: 'RASTER-FUR-4K-DX12', presetName: 'Fur Torus — 4K Native (DirectX 12)', moduleType: 'gaming', metricLabel: 'Average FPS', unit: 'FPS', higherIsBetter: true, aVal: 54.2, bVal: 92.5, aEff: 0.16, bEff: 0.32, effLabel: 'FPS/W', aCv: 1.4, bCv: 1.1, aBackend: 'DirectX 12', bBackend: 'DirectX 12' },
+  { presetId: 'RASTER-FUR-4K-FSR-VK', presetName: 'Fur Torus — 4K FSR1 Quality (Vulkan)', moduleType: 'gaming', metricLabel: 'Average FPS', unit: 'FPS', higherIsBetter: true, aVal: 88.1, bVal: 142.7, aEff: 0.27, bEff: 0.53, effLabel: 'FPS/W', aCv: 1.7, bCv: 1.3, aBackend: 'Vulkan', bBackend: 'Vulkan' },
+  { presetId: 'RASTER-KNOT-1440P-GL', presetName: 'Tessellated Knot — 1440p Native (OpenGL)', moduleType: 'gaming', metricLabel: 'Average FPS', unit: 'FPS', higherIsBetter: true, aVal: 162.0, bVal: 238.0, aEff: 0.57, bEff: 1.03, effLabel: 'FPS/W', aCv: 1.9, bCv: 1.4, aBackend: 'OpenGL', bBackend: 'OpenGL' },
 ]
 
 const simRuns: RunListItem[] = []
@@ -208,6 +275,8 @@ let simOrchState: OrchestratorState = {
   totalSteps: 0,
   latestTtftMs: null,
   latestDecodeTps: null,
+  latestFps: null,
+  latestFrameTimeMs: null,
   updatedAtUtc: new Date().toISOString(),
 }
 
@@ -667,26 +736,31 @@ export const bridge = {
         id: 1,
         runId: item.id,
         gameTitle: item.presetName,
-        api: 'DirectX 12',
-        resolution: item.presetId.includes('4K') ? '3840x2160' : '2560x1440',
-        presetLabel: 'Ultra',
-        upscalerMode: 'Native (100%)',
-        rtEnabled: item.presetId.includes('CP2077'),
-        captureMode: 'imported',
-        durationS: 60,
-        frameCount: Math.round((item.primaryMetricValue ?? 60) * 60),
+        api: item.presetId.includes('VK') ? 'Vulkan' : item.presetId.includes('GL') ? 'OpenGL' : 'DirectX 12',
+        resolution: item.presetId.includes('4K') ? '3840x2160' : item.presetId.includes('1080P') ? '1920x1080' : '2560x1440',
+        presetLabel: item.presetId.includes('4K') ? 'Ultra' : 'High',
+        upscalerMode: item.presetId.includes('FSR') ? 'FSR1 (EASU+RCAS) · 67%' : 'Native (100%)',
+        rtEnabled: false,
+        captureMode: 'automated',
+        durationS: 20,
+        frameCount: Math.round((item.primaryMetricValue ?? 60) * 20),
         avgFps: item.primaryMetricValue ?? 60,
-        low1pctFps: (item.primaryMetricValue ?? 60) * 0.72,
-        low01pctFps: (item.primaryMetricValue ?? 60) * 0.56,
+        low1pctFps: (item.primaryMetricValue ?? 60) * 0.78,
+        low01pctFps: (item.primaryMetricValue ?? 60) * 0.64,
         p50Ms: 1000 / (item.primaryMetricValue ?? 60),
-        p95Ms: 1000 / ((item.primaryMetricValue ?? 60) * 0.84),
-        p99Ms: 1000 / ((item.primaryMetricValue ?? 60) * 0.72),
-        p999Ms: 1000 / ((item.primaryMetricValue ?? 60) * 0.56),
+        p95Ms: 1000 / ((item.primaryMetricValue ?? 60) * 0.88),
+        p99Ms: 1000 / ((item.primaryMetricValue ?? 60) * 0.78),
+        p999Ms: 1000 / ((item.primaryMetricValue ?? 60) * 0.64),
         gpuBusyPct: 96.2,
-        stutterCount: item.profileId.includes('4080') ? 1 : 3,
+        stutterCount: item.profileId.includes('4080') ? 0 : 1,
         avgPowerW: item.profileId.includes('4080') ? 270 : 325,
-        fpsPerWatt: item.efficiencyValue ?? 0.28,
+        fpsPerWatt: item.efficiencyValue ?? 0.38,
         rawCsvPath: `artifacts/${item.id}/presentmon_capture.csv`,
+        sceneId: item.presetId.includes('KNOT') ? 'geometry_knot' : item.presetId.includes('PBR') ? 'pbr_grid' : item.presetId.includes('VOLUMETRIC') ? 'shader_tunnel' : 'fur_torus',
+        adapterName: 'Simulated Native GPU',
+        renderResolution: item.presetId.includes('FSR') ? '2572x1448' : item.presetId.includes('4K') ? '3840x2160' : item.presetId.includes('1080P') ? '1920x1080' : '2560x1440',
+        msaaSamples: item.presetId.includes('FSR') || item.presetId.includes('DX12') ? 1 : 4,
+        vsyncEnabled: false,
       }] : [],
       telemetrySamples: simTelemetryHistory.slice(-24),
     }
@@ -725,6 +799,8 @@ export const bridge = {
       totalSteps: 12,
       latestTtftMs: null,
       latestDecodeTps: null,
+      latestFps: null,
+      latestFrameTimeMs: null,
     })
 
     void (async () => {
@@ -761,19 +837,41 @@ export const bridge = {
           iteration: iter,
           message: `Measured iteration ${iter}/${totalIterations} — ${preset.presetName}…`,
         })
-        for (let i = 0; i < tokens.length; i++) {
-          if (simAbortFlag) {
-            simWorkloadActive = false
-            return emitSimState({ phase: 'aborted', message: 'Run aborted by user.' })
+        if (preset.moduleType === 'gaming') {
+          const baseFps = is4080 ? 168.4 : 118.2
+          for (let i = 0; i < 6; i++) {
+            if (simAbortFlag) {
+              simWorkloadActive = false
+              return emitSimState({ phase: 'aborted', message: 'Run aborted by user.' })
+            }
+            await sleep(80)
+            const fps = baseFps * (0.97 + i * 0.01) * (1 + (iter - 2) * 0.01)
+            const ft = 1000 / fps
+            for (const cb of simTokenListeners) {
+              cb(`[measuring] ${fps.toFixed(1)} FPS | ${ft.toFixed(2)} ms\n`)
+            }
+            emitSimState({
+              currentStep: i + 1,
+              totalSteps: 6,
+              latestFps: fps,
+              latestFrameTimeMs: ft,
+            })
           }
-          await sleep(55)
-          for (const cb of simTokenListeners) cb(tokens[i]!)
-          emitSimState({
-            currentStep: i + 1,
-            totalSteps: tokens.length,
-            latestTtftMs: is4080 ? 82.4 : 194.2,
-            latestDecodeTps: (is4080 ? 82.1 : 44.8) * (1 + (iter - 2) * 0.01),
-          })
+        } else {
+          for (let i = 0; i < tokens.length; i++) {
+            if (simAbortFlag) {
+              simWorkloadActive = false
+              return emitSimState({ phase: 'aborted', message: 'Run aborted by user.' })
+            }
+            await sleep(55)
+            for (const cb of simTokenListeners) cb(tokens[i]!)
+            emitSimState({
+              currentStep: i + 1,
+              totalSteps: tokens.length,
+              latestTtftMs: is4080 ? 82.4 : 194.2,
+              latestDecodeTps: (is4080 ? 82.1 : 44.8) * (1 + (iter - 2) * 0.01),
+            })
+          }
         }
         simWorkloadActive = false
       }
@@ -937,6 +1035,11 @@ export const bridge = {
       avgPowerW: input.avgPowerW,
       fpsPerWatt: input.avgPowerW > 0 ? avgFps / input.avgPowerW : 0,
       rawCsvPath: `browser-import/${input.presetId}.csv`,
+      sceneId: null,
+      adapterName: null,
+      renderResolution: input.resolution,
+      msaaSamples: null,
+      vsyncEnabled: null,
     }
     simRuns.unshift({
       id: capture.runId,
@@ -958,6 +1061,60 @@ export const bridge = {
       errorMessage: null,
     })
     return capture
+  },
+
+  async probeNativeGraphicsBackends(forceRefresh = false): Promise<NativeGraphicsProbeReport> {
+    if (isTauriRuntime()) return invoke('probe_native_graphics_backends', { forceRefresh })
+    return {
+      platform: 'browser-preview',
+      recommendedApi: 'vulkan',
+      backends: [
+        {
+          api: 'vulkan',
+          displayName: 'Vulkan',
+          available: true,
+          adapterName: 'Simulated Vulkan GPU (browser preview)',
+          deviceType: 'Discrete GPU',
+          driver: 'sim',
+          driverInfo: 'Run in Tach desktop shell to probe native drivers',
+          supportsTimestamps: true,
+          maxTextureDim: 16384,
+        },
+        {
+          api: 'dx12',
+          displayName: 'DirectX 12',
+          available: false,
+          adapterName: null,
+          deviceType: null,
+          driver: null,
+          driverInfo: 'Windows 10/11 desktop only',
+          supportsTimestamps: false,
+          maxTextureDim: 0,
+        },
+        {
+          api: 'opengl',
+          displayName: 'OpenGL',
+          available: true,
+          adapterName: 'Simulated OpenGL GPU (browser preview)',
+          deviceType: 'Discrete GPU',
+          driver: 'sim',
+          driverInfo: 'Run in Tach desktop shell to probe native drivers',
+          supportsTimestamps: false,
+          maxTextureDim: 8192,
+        },
+        {
+          api: 'metal',
+          displayName: 'Metal',
+          available: false,
+          adapterName: null,
+          deviceType: null,
+          driver: null,
+          driverInfo: 'macOS desktop only',
+          supportsTimestamps: false,
+          maxTextureDim: 0,
+        },
+      ],
+    }
   },
 
   async getComparisonReport(baselineId: string, challengerId: string): Promise<ComparisonReport> {

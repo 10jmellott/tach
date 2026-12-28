@@ -24,6 +24,7 @@ pub struct AppState {
     pub db: Arc<Database>,
     pub telemetry: Arc<TelemetryShared>,
     pub orchestrator: Arc<Orchestrator>,
+    pub graphics_probe: std::sync::Mutex<Option<crate::native_bench::NativeBenchProbeReport>>,
 }
 
 #[tauri::command]
@@ -311,6 +312,25 @@ pub fn import_presentmon_csv(
             csv_content,
         },
     )
+}
+
+#[tauri::command]
+pub async fn probe_native_graphics_backends(
+    state: State<'_, AppState>,
+    force_refresh: Option<bool>,
+) -> Result<crate::native_bench::NativeBenchProbeReport, String> {
+    if !force_refresh.unwrap_or(false) {
+        if let Ok(guard) = state.graphics_probe.lock() {
+            if let Some(cached) = guard.clone() {
+                return Ok(cached);
+            }
+        }
+    }
+    let report = crate::native_bench::runner::probe_backends_via_subprocess().await?;
+    if let Ok(mut guard) = state.graphics_probe.lock() {
+        *guard = Some(report.clone());
+    }
+    Ok(report)
 }
 
 #[tauri::command]
@@ -644,7 +664,7 @@ pub struct ArtifactPreviewPayload {
 
 fn base64_encode(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity((bytes.len() + 2) / 3 * 4);
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let b0 = chunk[0] as u32;
         let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };

@@ -866,7 +866,7 @@ where
                                     .extension()
                                     .and_then(|s| s.to_str())
                                     .unwrap_or("bin");
-                                target = run_dir.join(format!("{stem}-{}.{ext}", &asset.output_type));
+                                target = run_dir.join(format!("{stem}-{}.{ext}", asset.output_type));
                             }
                             if std::fs::write(&target, &bytes).is_ok() && artifact_path.is_none() {
                                 artifact_path = Some(target.to_string_lossy().to_string());

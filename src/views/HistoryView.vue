@@ -31,23 +31,23 @@ const deletingRun = ref(false)
 
 const importOpen = ref(false)
 const importForm = ref({
-  presetId: 'GAME-POE2-4K',
-  gameTitle: 'Path of Exile 2',
-  api: 'DirectX 12',
-  resolution: '3840x2160',
+  presetId: 'RASTER-FUR-1440P-VK',
+  gameTitle: 'Fur Torus',
+  api: 'Vulkan',
+  resolution: '2560x1440',
   presetLabel: 'High',
   upscalerMode: 'Native (100%)',
   rtEnabled: false,
   avgPowerW: '320',
   csvContent:
-    'Application,PresentMode,SyncInterval,MsBetweenPresents,MsBetweenDisplayChange,MsGpuActive,MsUntilRenderComplete\nPathOfExile2.exe,Hardware Composed: Independent Flip,0,12.8,13.9,12.1,12.4\nPathOfExile2.exe,Hardware Composed: Independent Flip,0,13.1,13.9,12.4,12.6\nPathOfExile2.exe,Hardware Composed: Independent Flip,0,12.5,13.9,11.9,12.2\nPathOfExile2.exe,Hardware Composed: Independent Flip,0,34.8,27.8,14.2,15.0',
+    'Application,PresentMode,SyncInterval,MsBetweenPresents,MsBetweenDisplayChange,MsGpuActive,MsUntilRenderComplete\nTachRasterBench,Immediate,0,12.8,13.9,12.1,12.4\nTachRasterBench,Immediate,0,13.1,13.9,12.4,12.6\nTachRasterBench,Immediate,0,12.5,13.9,11.9,12.2\nTachRasterBench,Immediate,0,34.8,27.8,14.2,15.0',
 })
 
 const moduleOptions = [
   { value: 'all', label: 'All Modules' },
   { value: 'llm', label: 'LLM Inference' },
   { value: 'comfyui', label: 'ComfyUI Generative' },
-  { value: 'gaming', label: 'Gaming / PresentMon' },
+  { value: 'gaming', label: 'Gaming / Raster' },
 ]
 
 const profileOptions = computed(() => [
@@ -64,6 +64,17 @@ const gamingPresetOptions = computed(() =>
   store.presets
     .filter((p) => p.moduleType === 'gaming')
     .map((p) => ({ value: p.id, label: `${p.id} — ${p.presetName}` }))
+)
+
+watch(
+  gamingPresetOptions,
+  (opts) => {
+    if (!opts.length) return
+    if (!opts.some((o) => o.value === importForm.value.presetId)) {
+      importForm.value.presetId = opts[0]!.value
+    }
+  },
+  { immediate: true }
 )
 
 const cols: TableColumn[] = [

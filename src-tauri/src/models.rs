@@ -334,6 +334,16 @@ pub struct GamingCapture {
     pub avg_power_w: f64,
     pub fps_per_watt: f64,
     pub raw_csv_path: String,
+    #[serde(default)]
+    pub scene_id: Option<String>,
+    #[serde(default)]
+    pub adapter_name: Option<String>,
+    #[serde(default)]
+    pub render_resolution: Option<String>,
+    #[serde(default)]
+    pub msaa_samples: Option<i64>,
+    #[serde(default)]
+    pub vsync_enabled: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -417,6 +427,10 @@ pub struct OrchestratorState {
     pub total_steps: u32,
     pub latest_ttft_ms: Option<f64>,
     pub latest_decode_tps: Option<f64>,
+    #[serde(default)]
+    pub latest_fps: Option<f64>,
+    #[serde(default)]
+    pub latest_frame_time_ms: Option<f64>,
     pub updated_at_utc: String,
 }
 
@@ -436,6 +450,8 @@ impl Default for OrchestratorState {
             total_steps: 0,
             latest_ttft_ms: None,
             latest_decode_tps: None,
+            latest_fps: None,
+            latest_frame_time_ms: None,
             updated_at_utc: chrono::Utc::now().to_rfc3339(),
         }
     }

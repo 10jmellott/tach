@@ -186,7 +186,7 @@ const navSections = computed<SidebarNavSection[]>(() => [
         icon: 'terminal',
         badge: store.isRunActive ? 'LIVE' : undefined,
       },
-      { id: 'suite', label: 'Benchmarks', icon: 'widgets', badge: store.presets.filter((p) => p.moduleType !== 'gaming').length },
+      { id: 'suite', label: 'Benchmarks', icon: 'widgets', badge: store.presets.filter((p) => !p.isArchived).length },
       {
         id: 'history',
         label: 'Results',

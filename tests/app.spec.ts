@@ -13,6 +13,13 @@ import {
   presetHasRandomSeeds,
   summarizeComfyWorkflow,
 } from '@/utils/comfyWorkflow'
+import {
+  computeInternalResolution,
+  formatAutoBenchmarkName,
+  formatUpscalerBadge,
+  getApiAvailability,
+  parseNativeBenchConfig,
+} from '@/utils/gamingBench'
 
 enableAutoUnmount(afterEach)
 
@@ -728,7 +735,7 @@ describe('Tach UI & Design System Contracts', () => {
     // Seed a run via PresentMon CSV import
     await store.importPresentMonCsv({
       profileId: store.activeProfileId,
-      presetId: 'GAME-POE2-4K',
+      presetId: 'RASTER-FUR-1440P-VK',
       gameTitle: 'Path of Exile 2 Delete Test',
       api: 'DirectX 12',
       resolution: '3840x2160',
@@ -744,7 +751,7 @@ describe('Tach UI & Design System Contracts', () => {
     await resultsBtn!.trigger('click')
     await flushPromises()
 
-    const runRow = wrapper.findAll('tr').find((tr) => tr.text().includes('GAME-POE2-4K'))
+    const runRow = wrapper.findAll('tr').find((tr) => tr.text().includes('RASTER-FUR-1440P-VK'))
     expect(runRow).toBeTruthy()
     await runRow!.trigger('click')
     await flushPromises()
@@ -764,7 +771,7 @@ describe('Tach UI & Design System Contracts', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('Results & Run History')
-    expect(wrapper.findAll('tr').find((tr) => tr.text().includes('GAME-POE2-4K'))).toBeUndefined()
+    expect(wrapper.findAll('tr').find((tr) => tr.text().includes('RASTER-FUR-1440P-VK'))).toBeUndefined()
   })
 
   it('shows Endpoints in sidebar below the active card and probes on startup and every 60s', async () => {
@@ -1049,5 +1056,172 @@ describe('Tach UI & Design System Contracts', () => {
     expect(renamed.presetName).toBe('Renamed Benchmark')
     expect(store.presets.find((p) => p.id === created.id)?.presetName).toBe('Renamed Benchmark')
     await store.deletePreset(created.id)
+  })
+
+  it('parses native raster benchmark configs, computes internal resolutions, upscaler badges, auto names, and API availability', () => {
+    const parsed = parseNativeBenchConfig(
+      JSON.stringify({
+        scene: 'fur_torus',
+        api: 'vulkan',
+        resolution: '3840x2160',
+        quality: 'ultra',
+        upscaler: 'fsr1',
+        renderScalePct: 67,
+        sharpness: 0.75,
+        msaa: 4,
+        durationS: 30,
+        warmupS: 5,
+        vsync: false,
+        fullscreen: true,
+        showOverlay: false,
+      })
+    )
+    expect(parsed.scene).toBe('fur_torus')
+    expect(parsed.api).toBe('vulkan')
+    expect(parsed.msaa).toBe(4)
+    expect(parsed.upscaler).toBe('fsr1')
+    expect(parsed.renderScalePct).toBe(67)
+    expect(parsed.showOverlay).toBe(false)
+
+    const fallback = parseNativeBenchConfig('not-json')
+    expect(fallback.scene).toBe('fur_torus')
+    expect(fallback.resolution).toBe('2560x1440')
+    expect(fallback.showOverlay).toBe(true)
+
+    const resFsr = computeInternalResolution('3840x2160', 67, 'fsr1')
+    expect(resFsr.outputW).toBe(3840)
+    expect(resFsr.outputH).toBe(2160)
+    expect(resFsr.renderW).toBe(2572)
+    expect(resFsr.renderH).toBe(1448)
+    expect(resFsr.label).toBe('2572×1448 → 3840×2160')
+    expect(resFsr.pixelRatio).toBeLessThan(0.5)
+
+    const resNative = computeInternalResolution('2560x1440', 100, 'none')
+    expect(resNative.label).toBe('2560×1440')
+    expect(resNative.pixelRatio).toBe(1)
+
+    expect(formatUpscalerBadge(parsed)).toBe('FSR1 · 67%')
+    expect(formatUpscalerBadge(fallback)).toBe('Native (100%)')
+    expect(formatUpscalerBadge({ ...fallback, renderScalePct: 150 })).toBe('Native + SSAA · 150%')
+    expect(formatAutoBenchmarkName(parsed)).toBe('Fur Torus — 4K FSR1 67% (Vulkan)')
+
+    const probe = {
+      platform: 'linux',
+      recommendedApi: 'vulkan',
+      backends: [
+        {
+          api: 'vulkan',
+          displayName: 'Vulkan',
+          available: true,
+          adapterName: 'AMD Radeon RX 6950 XT',
+          deviceType: 'DiscreteGpu',
+          driver: 'radv',
+          driverInfo: null,
+          supportsTimestamps: true,
+          maxTextureDim: 16384,
+        },
+        {
+          api: 'dx12',
+          displayName: 'DirectX 12',
+          available: false,
+          adapterName: null,
+          deviceType: null,
+          driver: null,
+          driverInfo: null,
+          supportsTimestamps: false,
+          maxTextureDim: 0,
+        },
+      ],
+    }
+    expect(getApiAvailability('auto', probe).status).toBe('ready')
+    expect(getApiAvailability('vulkan', probe).adapterLabel).toContain('RX 6950 XT')
+    expect(getApiAvailability('dx12', probe).status).toBe('unavailable')
+    expect(getApiAvailability('auto', null).status).toBe('unknown')
+  })
+
+  it('renders detected graphics backends, seeded RASTER presets, creates a raster preset, and shows selectable benchmarks in Run view', async () => {
+    vi.spyOn(bridge, 'probeNativeGraphicsBackends').mockResolvedValue({
+      platform: 'linux',
+      recommendedApi: 'vulkan',
+      backends: [
+        {
+          api: 'vulkan',
+          displayName: 'Vulkan',
+          available: true,
+          adapterName: 'Test Vulkan GPU',
+          deviceType: 'DiscreteGpu',
+          driver: 'radv',
+          driverInfo: null,
+          supportsTimestamps: true,
+          maxTextureDim: 16384,
+        },
+        {
+          api: 'opengl',
+          displayName: 'OpenGL',
+          available: true,
+          adapterName: 'Test GL Adapter',
+          deviceType: 'IntegratedGpu',
+          driver: 'mesa',
+          driverInfo: null,
+          supportsTimestamps: false,
+          maxTextureDim: 8192,
+        },
+      ],
+    })
+
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+
+    const suiteBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().includes('Benchmarks'))
+    await suiteBtn!.trigger('click')
+    await flushPromises()
+
+    const gamingTab = wrapper.findAll('[role="tab"]').find((el) => el.text().includes('Gaming / Raster'))
+    expect(gamingTab).toBeTruthy()
+    await gamingTab!.trigger('click')
+    await flushPromises()
+
+    const gamingPanel = wrapper.find('[id$="-panel-gaming"]')
+    expect(gamingPanel.exists()).toBe(true)
+    expect(gamingPanel.text()).toContain('Native Graphics Backends (Rust / wgpu)')
+    expect(gamingPanel.text()).toContain('Test Vulkan GPU')
+    expect(gamingPanel.text()).toContain('GPU Timestamps')
+    expect(gamingPanel.text()).not.toContain('Coming soon')
+    expect(gamingPanel.text()).toContain('Fur Torus')
+    expect(gamingPanel.text()).toContain('Tessellated Knot')
+
+    // Create a new raster benchmark via modal
+    const addBtn = gamingPanel.findAll('button').find((b) => b.text().includes('Add Raster Benchmark'))
+    expect(addBtn).toBeTruthy()
+    await addBtn!.trigger('click')
+    await flushPromises()
+
+    const autoBtn = document.body.querySelector<HTMLButtonElement>('button[aria-label="Automatic benchmark name"]')
+    expect(autoBtn).toBeTruthy()
+    autoBtn!.click()
+    await flushPromises()
+
+    const createBtn = Array.from(document.body.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Create Benchmark')
+    )
+    expect(createBtn).toBeTruthy()
+    createBtn!.click()
+    await flushPromises()
+
+    const store = useBenchStore()
+    const created = store.presets.find((p) => p.moduleType === 'gaming' && p.presetName.includes('Fur Torus — 1440p'))
+    expect(created).toBeTruthy()
+
+    // Navigate to Run view and confirm native raster benchmarks are selectable
+    const runBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().trim().startsWith('Run'))
+    await runBtn!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain('Coming soon')
+    expect(wrapper.text()).toContain(created!.presetName)
+
+    if (created) {
+      await store.deletePreset(created.id)
+    }
   })
 })

@@ -14,6 +14,7 @@ import {
 import type { TableColumn, TableRow } from '@10jmellott/ayu-radix/components/Table.vue'
 import { useBenchStore } from '@/composables/useBenchStore'
 import { presetHasRandomSeeds } from '@/utils/comfyWorkflow'
+import { apiLabel, formatUpscalerBadge, parseNativeBenchConfig, sceneLabel } from '@/utils/gamingBench'
 import TelemetryChart from '@/components/TelemetryChart.vue'
 import type { RunPhase, SuitePreset } from '@/types/bench'
 
@@ -22,6 +23,7 @@ const toast = useToast()
 
 const selectedLlmIds = ref<string[]>([])
 const selectedImgIds = ref<string[]>([])
+const selectedGamingIds = ref<string[]>([])
 const iterationsInput = ref(String(store.settings.measuredIterations || 3))
 
 watch(
@@ -34,10 +36,11 @@ watch(
 watch(
   () => store.presets,
   (list) => {
-    if (selectedLlmIds.value.length || selectedImgIds.value.length) return
-    const preselected = list.find((p) => p.id === store.selectedPresetId && p.moduleType !== 'gaming')
+    if (selectedLlmIds.value.length || selectedImgIds.value.length || selectedGamingIds.value.length) return
+    const preselected = list.find((p) => p.id === store.selectedPresetId && !p.isArchived)
     if (preselected?.moduleType === 'llm') selectedLlmIds.value = [preselected.id]
     else if (preselected?.moduleType === 'comfyui') selectedImgIds.value = [preselected.id]
+    else if (preselected?.moduleType === 'gaming') selectedGamingIds.value = [preselected.id]
   },
   { immediate: true }
 )
@@ -48,7 +51,11 @@ const totalIterations = computed(() => {
   return Math.min(20, n)
 })
 
-const selectedIds = computed(() => [...selectedLlmIds.value, ...selectedImgIds.value])
+const selectedIds = computed(() => [
+  ...selectedLlmIds.value,
+  ...selectedImgIds.value,
+  ...selectedGamingIds.value,
+])
 
 const PHASES: { id: RunPhase; label: string }[] = [
   { id: 'idle', label: 'IDLE' },
@@ -115,6 +122,32 @@ const imgRows = computed<TableRow[]>(() =>
         steps: cfg.steps ? String(cfg.steps) : '-',
         batch: cfg.batchSize ? String(cfg.batchSize) : '1',
         sampler: cfg.sampler ? String(cfg.sampler) : '-',
+      }
+    })
+)
+
+const gamingColumns: TableColumn[] = [
+  { key: 'name', label: 'Benchmark' },
+  { key: 'scene', label: 'Scene' },
+  { key: 'api', label: 'API', mono: true },
+  { key: 'resolution', label: 'Resolution', mono: true },
+  { key: 'upscaler', label: 'Upscaler', mono: true },
+  { key: 'quality', label: 'Quality / MSAA', mono: true },
+]
+
+const gamingRows = computed<TableRow[]>(() =>
+  store.presets
+    .filter((p) => p.moduleType === 'gaming' && !p.isArchived)
+    .map((p) => {
+      const cfg = parseNativeBenchConfig(p.configJson)
+      return {
+        id: p.id,
+        name: p.presetName,
+        scene: sceneLabel(cfg.scene),
+        api: apiLabel(cfg.api),
+        resolution: cfg.resolution,
+        upscaler: formatUpscalerBadge(cfg),
+        quality: `${cfg.quality.toUpperCase()} · ${cfg.msaa}×`,
       }
     })
 )
@@ -188,16 +221,20 @@ const metricsRows = computed<TableRow[]>(() => {
       const primary =
         isActive && b.moduleType === 'llm' && store.orchestratorState.latestDecodeTps != null
           ? `${store.orchestratorState.latestDecodeTps.toFixed(1)} tok/s`
-          : latestRun?.primaryMetricValue != null
-            ? `${latestRun.primaryMetricValue.toFixed(1)} ${latestRun.primaryMetricLabel}`
-            : '-'
+          : isActive && b.moduleType === 'gaming' && store.orchestratorState.latestFps != null
+            ? `${store.orchestratorState.latestFps.toFixed(1)} FPS`
+            : latestRun?.primaryMetricValue != null
+              ? `${latestRun.primaryMetricValue.toFixed(1)} ${latestRun.primaryMetricLabel}`
+              : '-'
 
       const secondary =
         isActive && b.moduleType === 'llm' && store.orchestratorState.latestTtftMs != null
           ? `TTFT ${store.orchestratorState.latestTtftMs.toFixed(1)} ms`
-          : latestRun?.efficiencyValue != null
-            ? `${latestRun.efficiencyValue.toFixed(2)} ${latestRun.efficiencyLabel}`
-            : '-'
+          : isActive && b.moduleType === 'gaming' && store.orchestratorState.latestFrameTimeMs != null
+            ? `${store.orchestratorState.latestFrameTimeMs.toFixed(2)} ms`
+            : latestRun?.efficiencyValue != null
+              ? `${latestRun.efficiencyValue.toFixed(2)} ${latestRun.efficiencyLabel}`
+              : '-'
 
       const benchTotalIterations =
         b.moduleType === 'comfyui' && !presetHasRandomSeeds(b.configJson) ? 1 : totalIterations.value
@@ -436,15 +473,26 @@ async function handleAbort() {
       />
     </AyuCard>
 
-    <!-- Games Coming Soon -->
-    <AyuCard variant="panel" padding="lg">
+    <!-- Native Raster Benchmarks Table -->
+    <AyuCard variant="elevated" padding="lg">
       <div class="gbs-card-head">
         <div>
-          <h2 class="gbs-section-title">Game Benchmarks</h2>
-          <p class="gbs-muted-sm">Automated PresentMon frame-time capture for local games.</p>
+          <h2 class="gbs-section-title">Native Raster Benchmarks (Rust / Vulkan / DX12 / OpenGL)</h2>
+          <p class="gbs-muted-sm">
+            Opens a dedicated native GPU window (outside the browser) to measure raw FPS, 1%/0.1% lows, frame times, and spatial upscaling (FSR1, CAS, Bicubic, Bilinear).
+          </p>
         </div>
-        <AyuBadge tone="neutral" variant="soft" mono>Coming soon</AyuBadge>
+        <AyuButton size="sm" variant="ghost" @click="store.setActiveView('suite')">
+          Configure
+        </AyuButton>
       </div>
+      <AyuTable
+        v-model:selected-ids="selectedGamingIds"
+        :columns="gamingColumns"
+        :rows="gamingRows"
+        selectable
+        striped
+      />
     </AyuCard>
   </section>
 </template>

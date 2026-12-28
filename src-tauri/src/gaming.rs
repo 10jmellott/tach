@@ -154,6 +154,11 @@ pub fn import_gaming_capture(
         avg_power_w: parsed.summary.avg_power_w,
         fps_per_watt: parsed.summary.fps_per_watt,
         raw_csv_path: csv_path.to_string_lossy().to_string(),
+        scene_id: None,
+        adapter_name: None,
+        render_resolution: None,
+        msaa_samples: None,
+        vsync_enabled: None,
     };
     db.insert_gaming_capture(&capture)
 }

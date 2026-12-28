@@ -28,6 +28,13 @@ sysinfo = "0.33"
 csv = "1"
 thiserror = "2"
 url = "2"
+wgpu = "31.0"
+winit = "0.30"
+pollster = "1.0"
+bytemuck = { version = "1.25", features = ["derive"] }
+
+[dev-dependencies]
+wgpu = { version = "31.0", features = ["noop"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [

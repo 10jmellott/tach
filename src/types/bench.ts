@@ -200,6 +200,45 @@ export interface GamingCapture {
   avgPowerW: number
   fpsPerWatt: number
   rawCsvPath: string
+  sceneId?: string | null
+  adapterName?: string | null
+  renderResolution?: string | null
+  msaaSamples?: number | null
+  vsyncEnabled?: boolean | null
+}
+
+export interface DetectedGpuBackend {
+  api: string
+  displayName: string
+  available: boolean
+  adapterName: string | null
+  deviceType: string | null
+  driver: string | null
+  driverInfo: string | null
+  supportsTimestamps: boolean
+  maxTextureDim: number
+}
+
+export interface NativeGraphicsProbeReport {
+  platform: string
+  recommendedApi: string
+  backends: DetectedGpuBackend[]
+}
+
+export interface NativeBenchConfig {
+  scene: 'fur_torus' | 'geometry_knot' | 'shader_tunnel' | 'pbr_grid'
+  api: 'auto' | 'vulkan' | 'dx12' | 'opengl' | 'metal'
+  resolution: string
+  fullscreen: boolean
+  quality: 'low' | 'medium' | 'high' | 'ultra' | 'extreme'
+  msaa: number
+  upscaler: 'none' | 'bilinear' | 'bicubic' | 'cas' | 'fsr1'
+  renderScalePct: number
+  sharpness: number
+  vsync: boolean
+  durationS: number
+  warmupS: number
+  showOverlay: boolean
 }
 
 export interface TelemetrySample {
@@ -256,6 +295,8 @@ export interface OrchestratorState {
   totalSteps: number
   latestTtftMs: number | null
   latestDecodeTps: number | null
+  latestFps?: number | null
+  latestFrameTimeMs?: number | null
   updatedAtUtc: string
 }
 

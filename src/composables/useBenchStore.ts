@@ -13,6 +13,7 @@ import type {
   HardwareProfile,
   ImportPresentMonInput,
   ModuleType,
+  NativeGraphicsProbeReport,
   OrchestratorState,
   PreswapStep,
   RunDetail,
@@ -69,6 +70,8 @@ const dbDiagnostics = ref<DbDiagnostics | null>(null)
 const elevationStatus = ref<ElevationStatus | null>(null)
 const uacModalOpen = ref(false)
 const lhmExePath = ref<string | null>(null)
+const nativeGraphicsProbe = ref<NativeGraphicsProbeReport | null>(null)
+const probingGraphics = ref(false)
 const fastRecheckActive = ref(false)
 const settingsDirty = ref(false)
 const pendingSettingsSave = ref<(() => Promise<boolean>) | null>(null)
@@ -104,6 +107,8 @@ const orchestratorState = ref<OrchestratorState>({
   totalSteps: 0,
   latestTtftMs: null,
   latestDecodeTps: null,
+  latestFps: null,
+  latestFrameTimeMs: null,
   updatedAtUtc: new Date().toISOString(),
 })
 
@@ -159,6 +164,18 @@ const store = reactive({
   elevationStatus,
   uacModalOpen,
   lhmExePath,
+  nativeGraphicsProbe,
+  probingGraphics,
+  probeNativeGraphics: async (forceRefresh = false) => {
+    probingGraphics.value = true
+    try {
+      const report = await bridge.probeNativeGraphicsBackends(forceRefresh)
+      nativeGraphicsProbe.value = report
+      return report
+    } finally {
+      probingGraphics.value = false
+    }
+  },
   fastRecheckActive,
   enableFastRecheck: async () => {
     fastRecheckActive.value = true

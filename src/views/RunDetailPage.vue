@@ -327,6 +327,9 @@ const comfyTable = computed(() =>
 
 const gamingCols: TableColumn[] = [
   { key: 'iter', label: '#', mono: true },
+  { key: 'api', label: 'API', mono: true },
+  { key: 'resolution', label: 'Resolution', mono: true },
+  { key: 'upscaler', label: 'Upscaler', mono: true },
   { key: 'fps', label: 'Avg FPS', mono: true },
   { key: 'lows', label: '1% / 0.1% Low', mono: true },
   { key: 'ft', label: 'p95 / p99 ms', mono: true },
@@ -338,11 +341,18 @@ const gamingTable = computed(() =>
   gamingRows.value.map(({ iter, g }) => ({
     id: `${g.runId}-${g.id}`,
     iter,
+    api: g.api,
+    resolution:
+      g.renderResolution && g.renderResolution !== g.resolution
+        ? `${g.renderResolution} → ${g.resolution}`
+        : g.resolution,
+    upscaler: g.upscalerMode,
     fps: g.avgFps.toFixed(1),
     lows: `${g.low1pctFps.toFixed(1)} / ${g.low01pctFps.toFixed(1)}`,
     ft: `${g.p95Ms.toFixed(1)} / ${g.p99Ms.toFixed(1)}`,
     busy: `${g.gpuBusyPct.toFixed(1)}%`,
     hitches: g.stutterCount,
+    captureMode: g.captureMode,
     csv: g.rawCsvPath,
   }))
 )
@@ -386,6 +396,28 @@ const detailItems = computed<DataListItem[]>(() => {
   if (s) items.push({ label: 'Backend / Endpoint', value: `${s.backendTag} · ${s.endpointType}`, mono: true })
   const c = d.comfyuiSamples[0]
   if (c) items.push({ label: 'Workflow Hash', value: c.workflowHash, mono: true, copyable: true })
+  const gc = d.gamingCaptures[0]
+  if (gc) {
+    items.push({
+      label: 'Graphics API / Adapter',
+      value: `${gc.api}${gc.adapterName ? ` · ${gc.adapterName}` : ''}`,
+      mono: true,
+    })
+    const resLine =
+      gc.renderResolution && gc.renderResolution !== gc.resolution
+        ? `${gc.renderResolution} → ${gc.resolution}`
+        : gc.resolution
+    items.push({
+      label: 'Render / Upscaler / MSAA',
+      value: `${resLine} · ${gc.upscalerMode}${gc.msaaSamples ? ` · ${gc.msaaSamples}× MSAA` : ''}`,
+      mono: true,
+    })
+    items.push({
+      label: 'Capture Mode',
+      value: gc.captureMode === 'automated' ? 'Native Rust Renderer' : 'Imported PresentMon CSV',
+      mono: true,
+    })
+  }
   return items
 })
 </script>
@@ -526,7 +558,7 @@ const detailItems = computed<DataListItem[]>(() => {
                   v-if="value"
                   type="button"
                   class="preview-link"
-                  @click="openFilePreview(`PresentMon Capture — Iteration #${row.iter}`, String(value))"
+                  @click="openFilePreview(`${row.captureMode === 'automated' ? 'Frame Telemetry Capture' : 'PresentMon Capture'} — Iteration #${row.iter}`, String(value))"
                 >
                   <span>Preview</span>
                   <svg class="preview-link__icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
