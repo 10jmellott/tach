@@ -555,6 +555,64 @@ pub fn build_pbr_grid(quality: QualityTier) -> (Vec<Vertex3D>, Vec<u32>, Vec<Ins
     (vertices, indices, instances)
 }
 
+/// Returns `(texture_dim, array_layers)` for the procedural PBR material texture bank
+/// scaled by `QualityTier`, capped by adapter limits for downlevel API compatibility.
+///
+/// Uncompressed RGBA8 VRAM footprint (at `max_dim >= 2048`):
+/// - Low:     256x256 x  2  =   0.5 MB
+/// - Medium:  512x512 x  4  =   4.0 MB
+/// - High:   1024x1024 x 8  =  32.0 MB
+/// - Ultra:  2048x2048 x 16 = 256.0 MB
+/// - Extreme:2048x2048 x 32 = 512.0 MB
+pub fn material_texture_spec(quality: QualityTier, max_dim: u32, max_layers: u32) -> (u32, u32) {
+    let (want_dim, want_layers) = match quality {
+        QualityTier::Low => (256u32, 2u32),
+        QualityTier::Medium => (512, 4),
+        QualityTier::High => (1024, 8),
+        QualityTier::Ultra => (2048, 16),
+        QualityTier::Extreme => (2048, 32),
+    };
+    let dim = want_dim.min(max_dim.max(1)).max(1);
+    let layers = want_layers.min(max_layers.max(1)).max(1);
+    (dim, layers)
+}
+
+/// Synthesizes a fast, deterministic, tileable RGBA8 material layer (`dim * dim * 4` bytes):
+/// - R: micro-albedo grain / brushed streak variation
+/// - G: surface roughness modulation
+/// - B: weave / directional edge detail
+/// - A: cavity / AO micro-mask
+pub fn build_material_texture_layer(dim: u32, layer_idx: u32) -> Vec<u8> {
+    let dim_u = dim as usize;
+    let mut out = vec![0u8; dim_u * dim_u * 4];
+    let seed = layer_idx.wrapping_mul(0x9E37_79B9).wrapping_add(0x85EB_CA6B);
+    let streak_shift = (layer_idx % 7) + 1;
+    let safe_dim = dim.max(1);
+    for y in 0..dim {
+        let row_off = (y as usize) * dim_u * 4;
+        let by = y.wrapping_mul(3) % safe_dim;
+        for x in 0..dim {
+            let bx = x.wrapping_mul(streak_shift) % safe_dim;
+            let mut h = x.wrapping_mul(0x27D4_EB2D) ^ y.wrapping_mul(0x1656_67B1) ^ seed;
+            h ^= h >> 15;
+            h = h.wrapping_mul(0x2C1B_3C6D);
+            h ^= h >> 12;
+
+            let grain = (h & 0xFF) as u8;
+            let weave = ((bx ^ by) & 0xFF) as u8;
+            let rough = ((h >> 8) & 0xFF) as u8;
+            let ao = 180u8.saturating_add(((h >> 16) & 0x3F) as u8);
+
+            let off = row_off + (x as usize) * 4;
+            out[off] = grain.wrapping_add(weave >> 2);
+            out[off + 1] = rough.wrapping_add(weave >> 3);
+            out[off + 2] = weave;
+            out[off + 3] = ao;
+        }
+    }
+    out
+}
+
 /// Builds a pure-Rust 5x7 monochrome bitmap font atlas (`512x8` `R8Unorm`) covering ASCII `32..=95`.
 /// Each glyph occupies an 8x8 pixel cell so UV lookup is exact integer division without bleeding.
 pub fn build_hud_font_atlas() -> (u32, u32, Vec<u8>) {
@@ -763,5 +821,27 @@ mod tests {
 
         let (_, _, grid_inst) = build_pbr_grid(QualityTier::High);
         assert_eq!(grid_inst.len(), 10_816);
+    }
+
+    #[test]
+    fn material_texture_spec_scales_and_respects_limits() {
+        let tiers = [
+            QualityTier::Low,
+            QualityTier::Medium,
+            QualityTier::High,
+            QualityTier::Ultra,
+            QualityTier::Extreme,
+        ];
+        let mut prev_bytes = 0u64;
+        for q in tiers {
+            let (dim, layers) = material_texture_spec(q, 2048, 256);
+            let bytes = (dim as u64) * (dim as u64) * 4 * (layers as u64);
+            assert!(bytes > prev_bytes, "tier {:?} did not increase texture VRAM", q);
+            prev_bytes = bytes;
+        }
+        assert_eq!(material_texture_spec(QualityTier::Extreme, 512, 4), (512, 4));
+
+        let layer = build_material_texture_layer(32, 1);
+        assert_eq!(layer.len(), 32 * 32 * 4);
     }
 }

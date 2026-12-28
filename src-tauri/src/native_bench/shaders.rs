@@ -16,6 +16,12 @@ struct SceneUniform {
 @group(0) @binding(0)
 var<uniform> u: SceneUniform;
 
+@group(0) @binding(1)
+var mat_tex: texture_2d_array<f32>;
+
+@group(0) @binding(2)
+var mat_samp: sampler;
+
 struct VsIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
@@ -130,12 +136,15 @@ fn fs_main(f: VsOut) -> @location(0) vec4<f32> {
     let rim_half = normalize(rim_dir + view_dir);
 
     // Fiery magma root -> glowing orange mid -> gold tips (classic FurMark palette)
+    let layer_count = max(i32(u.time_quality.z), 1);
+    let mat_layer = i32(shell_frac * f32(layer_count) + floor(t * 0.5)) % layer_count;
+    let mat_detail = textureSampleLevel(mat_tex, mat_samp, f.uv * 4.0 + vec2<f32>(t * 0.04, -t * 0.03), mat_layer, 0.0);
     let core_heat = mix(vec3<f32>(0.18, 0.03, 0.01), vec3<f32>(1.15, 0.28, 0.04), clamp(shell_frac * 1.4, 0.0, 1.0));
     let tip_color = vec3<f32>(1.65, 0.96, 0.24);
-    let base_albedo = mix(core_heat, tip_color, smoothstep(0.32, 0.98, shell_frac));
+    let base_albedo = mix(core_heat, tip_color, smoothstep(0.32, 0.98, shell_frac)) * (0.86 + 0.28 * mat_detail.r);
 
     // Self-shadowing AO + dual Kajiya-Kay style anisotropic fur sheen
-    let ao = mix(0.24, 1.0, shell_frac);
+    let ao = mix(0.24, 1.0, shell_frac) * mix(0.85, 1.0, mat_detail.a);
     let n_dot_l = max(dot(n, light_dir), 0.0);
     let wrapped_diff = (dot(n, light_dir) * 0.5 + 0.5);
     let rim_n_dot_l = max(dot(n, rim_dir), 0.0);
@@ -172,6 +181,12 @@ struct SceneUniform {
 
 @group(0) @binding(0)
 var<uniform> u: SceneUniform;
+
+@group(0) @binding(1)
+var mat_tex: texture_2d_array<f32>;
+
+@group(0) @binding(2)
+var mat_samp: sampler;
 
 struct VsIn {
     @location(0) position: vec3<f32>,
@@ -267,10 +282,13 @@ fn fs_main(f: VsOut) -> @location(0) vec4<f32> {
     let n = normalize(f.world_normal);
     let v = normalize(u.camera_pos.xyz - f.world_pos);
 
+    let layer_count = max(i32(u.time_quality.z), 1);
+    let mat_layer = i32(abs(f.color_meta.r * 7.0 + f.color_meta.w * 13.0) + floor(t * 0.25)) % layer_count;
+    let mat_detail = textureSampleLevel(mat_tex, mat_samp, f.uv * 6.0, mat_layer, 0.0);
     let grain = sin(f.uv.x * 52.0 + sin(f.uv.y * 18.0) * 1.4) * cos(f.uv.y * 52.0);
-    let micro = 0.85 + 0.10 * sin(f.uv.x * 26.0) * cos(f.uv.y * 26.0) + 0.05 * grain;
+    let micro = (0.82 + 0.10 * sin(f.uv.x * 26.0) * cos(f.uv.y * 26.0) + 0.05 * grain) * (0.88 + 0.24 * mat_detail.r);
     let albedo = f.color_meta.xyz * micro;
-    let rough_var = 0.08 * sin(f.uv.x * 42.0) * cos(f.uv.y * 36.0 + t * 0.12) + 0.04 * grain;
+    let rough_var = 0.08 * sin(f.uv.x * 42.0) * cos(f.uv.y * 36.0 + t * 0.12) + 0.04 * grain + (mat_detail.g - 0.5) * 0.18;
     let roughness = clamp(f.color_meta.w + rough_var, 0.10, 0.94);
     let metallic = 0.84;
 
@@ -324,6 +342,12 @@ struct SceneUniform {
 
 @group(0) @binding(0)
 var<uniform> u: SceneUniform;
+
+@group(0) @binding(1)
+var mat_tex: texture_2d_array<f32>;
+
+@group(0) @binding(2)
+var mat_samp: sampler;
 
 struct VsOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -497,10 +521,14 @@ fn fs_main(f: VsOut) -> @location(0) vec4<f32> {
         let ao = ao0 * 0.35 + ao1 * 0.30 + ao2 * 0.20 + ao3 * 0.15;
 
         let density_mix = sample_subvolume_density(p);
-        let core_base = mix(vec3<f32>(0.34, 0.62, 0.88), vec3<f32>(0.98, 0.64, 0.22), density_mix);
-        let chamber_base = vec3<f32>(0.10, 0.18, 0.32);
+        let layer_count = max(i32(u.time_quality.z), 1);
+        let mat_layer = i32(abs(density_mix * f32(layer_count) * 2.0) + floor(t * 0.25)) % layer_count;
+        let tex_uv = p.xz * 0.65 + p.xy * 0.35;
+        let mat_detail = textureSampleLevel(mat_tex, mat_samp, tex_uv, mat_layer, 0.0);
+        let core_base = mix(vec3<f32>(0.34, 0.62, 0.88), vec3<f32>(0.98, 0.64, 0.22), density_mix) * (0.86 + 0.28 * mat_detail.r);
+        let chamber_base = vec3<f32>(0.10, 0.18, 0.32) * (0.84 + 0.32 * mat_detail.b);
         let base = select(chamber_base, core_base, mat_id < 1.5);
-        color = base * ao * (0.20 + diff * shadow * 1.15 + rim_diff * 0.34)
+        color = base * ao * mix(0.86, 1.0, mat_detail.a) * (0.20 + diff * shadow * 1.15 + rim_diff * 0.34)
             + vec3<f32>(0.95, 0.92, 0.88) * spec * shadow * 0.72
             + vec3<f32>(0.42, 0.72, 1.0) * rim_spec * 0.38;
         color *= exp(-dist_total * 0.055);
