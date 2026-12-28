@@ -122,6 +122,7 @@ const runQueue = ref<string[]>([])
 const runStartedAtMs = ref<number | null>(null)
 const iterationStartedAtMs = ref<number | null>(null)
 const completedIterationDurationsMs = ref<number[]>([])
+const sessionRunIds = ref<string[]>([])
 let activeQueueProfileId = ''
 let activeQueueDryRun = false
 
@@ -224,6 +225,7 @@ const store = reactive({
   runStartedAtMs,
   iterationStartedAtMs,
   completedIterationDurationsMs,
+  sessionRunIds,
   init: async () => {
     if (initialized.value) return
     initialized.value = true
@@ -448,6 +450,10 @@ const store = reactive({
             runStartedAtMs.value = nowMs
             iterationStartedAtMs.value = null
             completedIterationDurationsMs.value = []
+            sessionRunIds.value = []
+          }
+          if (nextState.phase === 'measured_run' && nextState.runId && !sessionRunIds.value.includes(nextState.runId)) {
+            sessionRunIds.value = [...sessionRunIds.value, nextState.runId]
           }
           if (nextState.phase === 'measured_run' && (prev.phase !== 'measured_run' || prev.iteration !== nextState.iteration)) {
             iterationStartedAtMs.value = nowMs
@@ -607,8 +613,12 @@ const store = reactive({
     const nowMs = Date.now()
     runStartedAtMs.value = nowMs
     completedIterationDurationsMs.value = []
+    sessionRunIds.value = []
     const next = await bridge.startRun(profileId, presetId, dryRun)
     iterationStartedAtMs.value = next.phase === 'measured_run' ? nowMs : null
+    if (next.phase === 'measured_run' && next.runId) {
+      sessionRunIds.value = [next.runId]
+    }
     orchestratorState.value = next
     return next
   },
