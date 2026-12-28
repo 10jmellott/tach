@@ -280,9 +280,7 @@ impl NativeRenderer {
         supports_timestamps: bool,
     ) -> Result<Self, String> {
         let max_dim = device.limits().max_texture_dimension_2d.clamp(320, 8192);
-        let (raw_out_w, raw_out_h) = config.parse_output_resolution();
-        let target_w = raw_out_w.min(max_dim);
-        let target_h = raw_out_h.min(max_dim);
+        let (target_w, target_h) = config.compute_output_resolution(max_dim);
         let (render_w, render_h) = config.compute_internal_resolution(max_dim);
 
         let color_flags = adapter.get_texture_format_features(OFFSCREEN_FORMAT).flags;

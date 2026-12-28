@@ -867,61 +867,82 @@ async fn execute_simulated_iteration(
 }
 
 /// Computes time-weighted average board power (W) strictly over `[start_utc, end_utc]`
-/// using trapezoidal energy integration divided by elapsed duration.
+/// using exact boundary interpolation and trapezoidal integration without falling back
+/// to out-of-window warmup or idle samples.
 pub(crate) fn compute_measured_avg_power_w(
     samples: &[TelemetrySample],
     start_utc: Option<DateTime<Utc>>,
     end_utc: Option<DateTime<Utc>>,
 ) -> Option<f64> {
-    if samples.is_empty() {
+    let start = start_utc?;
+    let mut points: Vec<(f64, f64)> = samples
+        .iter()
+        .filter_map(|t| {
+            DateTime::parse_from_rfc3339(&t.timestamp_utc)
+                .ok()
+                .map(|ts| (ts.with_timezone(&Utc).timestamp_millis() as f64, t.power_w))
+        })
+        .collect();
+    if points.is_empty() {
         return None;
     }
-    let filtered: Vec<TelemetrySample> = match (start_utc, end_utc) {
-        (Some(s), Some(e)) => {
-            let lo = s - chrono::Duration::milliseconds(250);
-            let hi = e + chrono::Duration::milliseconds(250);
-            samples
-                .iter()
-                .filter(|t| {
-                    DateTime::parse_from_rfc3339(&t.timestamp_utc)
-                        .map(|ts| {
-                            let u = ts.with_timezone(&Utc);
-                            u >= lo && u <= hi
-                        })
-                        .unwrap_or(false)
-                })
-                .cloned()
-                .collect()
+    points.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let lo = start.timestamp_millis() as f64;
+    let hi = end_utc
+        .map(|e| e.timestamp_millis() as f64)
+        .unwrap_or_else(|| points.last().map(|p| p.0).unwrap_or(lo));
+    if hi < lo {
+        return None;
+    }
+
+    let interp_at = |pts: &[(f64, f64)], target: f64| -> Option<f64> {
+        for pair in pts.windows(2) {
+            let (t0, p0) = pair[0];
+            let (t1, p1) = pair[1];
+            if t0 <= target && target <= t1 {
+                if t1 <= t0 {
+                    return Some(p0);
+                }
+                let alpha = (target - t0) / (t1 - t0);
+                return Some(p0 + (p1 - p0) * alpha);
+            }
         }
-        (Some(s), None) => {
-            let lo = s - chrono::Duration::milliseconds(250);
-            samples
-                .iter()
-                .filter(|t| {
-                    DateTime::parse_from_rfc3339(&t.timestamp_utc)
-                        .map(|ts| ts.with_timezone(&Utc) >= lo)
-                        .unwrap_or(false)
-                })
-                .cloned()
-                .collect()
-        }
-        _ => Vec::new(),
+        None
     };
 
-    let active: &[TelemetrySample] = if !filtered.is_empty() {
-        &filtered
-    } else {
-        samples
-    };
-
-    if active.len() >= 2 {
-        let span_s = (active.last()?.elapsed_ms - active.first()?.elapsed_ms) as f64 / 1000.0;
-        if span_s > 0.05 {
-            let energy_wh = integrate_energy_wh(active);
-            return Some((energy_wh * 3600.0) / span_s);
+    let has_exact = |target: f64| points.iter().any(|(t, _)| (*t - target).abs() < 0.5);
+    let mut clipped: Vec<(f64, f64)> = Vec::new();
+    if !has_exact(lo) {
+        if let Some(p) = interp_at(&points, lo) {
+            clipped.push((lo, p));
         }
     }
-    Some(active.iter().map(|s| s.power_w).sum::<f64>() / active.len() as f64)
+    for &(t, p) in &points {
+        if t >= lo && t <= hi {
+            clipped.push((t, p));
+        }
+    }
+    if hi > lo && !has_exact(hi) {
+        if let Some(p) = interp_at(&points, hi) {
+            clipped.push((hi, p));
+        }
+    }
+
+    if clipped.is_empty() {
+        return None;
+    }
+    if clipped.len() >= 2 {
+        let span_ms = clipped.last()?.0 - clipped.first()?.0;
+        if span_ms > 50.0 {
+            let integral: f64 = clipped
+                .windows(2)
+                .map(|w| 0.5 * (w[0].1 + w[1].1) * (w[1].0 - w[0].0))
+                .sum();
+            return Some(integral / span_ms);
+        }
+    }
+    Some(clipped.iter().map(|(_, p)| *p).sum::<f64>() / clipped.len() as f64)
 }
 
 #[cfg(test)]
@@ -971,5 +992,54 @@ mod tests {
         .unwrap();
         // Over [5s..11s] (6s span): [5..7] avg=310 * 2s = 620J, [7..11] avg=320 * 4s = 1280J -> 1900/6 = 316.67W
         assert!((avg - (1900.0 / 6.0)).abs() < 0.05, "got {avg}");
+    }
+
+    #[test]
+    fn returns_none_when_no_samples_overlap_measured_window() {
+        let t0 = Utc::now();
+        let samples = vec![
+            mk_sample(t0, 0, 50.0),
+            mk_sample(t0 + chrono::Duration::seconds(2), 2000, 120.0),
+        ];
+        assert_eq!(
+            compute_measured_avg_power_w(
+                &samples,
+                Some(t0 + chrono::Duration::seconds(5)),
+                Some(t0 + chrono::Duration::seconds(10)),
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn interpolates_strict_window_boundaries_without_padding() {
+        let t0 = Utc::now();
+        let samples = vec![
+            mk_sample(t0 - chrono::Duration::milliseconds(200), 0, 100.0),
+            mk_sample(t0, 200, 300.0),
+            mk_sample(t0 + chrono::Duration::seconds(4), 4200, 300.0),
+        ];
+        let avg = compute_measured_avg_power_w(
+            &samples,
+            Some(t0),
+            Some(t0 + chrono::Duration::seconds(4)),
+        )
+        .unwrap();
+        assert!((avg - 300.0).abs() < 0.01, "expected 300.0, got {avg}");
+
+        let straddling = vec![
+            mk_sample(t0 - chrono::Duration::seconds(1), 0, 100.0),
+            mk_sample(t0 + chrono::Duration::seconds(1), 2000, 300.0),
+        ];
+        let avg_straddle = compute_measured_avg_power_w(
+            &straddling,
+            Some(t0),
+            Some(t0 + chrono::Duration::seconds(1)),
+        )
+        .unwrap();
+        assert!(
+            (avg_straddle - 250.0).abs() < 0.01,
+            "expected 250.0, got {avg_straddle}"
+        );
     }
 }

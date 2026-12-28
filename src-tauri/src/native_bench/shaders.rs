@@ -197,7 +197,14 @@ fn vs_main(v: VsIn) -> VsOut {
     let inst_model = mat4x4<f32>(v.model_0, v.model_1, v.model_2, v.model_3);
     let combined = u.model * inst_model;
     let world_pos = combined * vec4<f32>(v.position, 1.0);
-    let n_mat = mat3x3<f32>(combined[0].xyz, combined[1].xyz, combined[2].xyz);
+    let c0 = combined[0].xyz;
+    let c1 = combined[1].xyz;
+    let c2 = combined[2].xyz;
+    let n_mat = mat3x3<f32>(
+        cross(c1, c2),
+        cross(c2, c0),
+        cross(c0, c1),
+    );
     let world_normal = normalize(n_mat * v.normal);
 
     var out: VsOut;

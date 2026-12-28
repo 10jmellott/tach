@@ -421,24 +421,50 @@ impl NativeBenchConfig {
         (1920, 1080)
     }
 
-    /// Computes internal render resolution after applying `render_scale_pct`, rounded to even
-    /// dimensions and capped by `max_texture_dim`.
-    pub fn compute_internal_resolution(&self, max_texture_dim: u32) -> (u32, u32) {
-        let (out_w, out_h) = self.parse_output_resolution();
+    /// Computes output resolution proportionally scaled down to fit `max_texture_dim`
+    /// while preserving the requested aspect ratio.
+    pub fn compute_output_resolution(&self, max_texture_dim: u32) -> (u32, u32) {
+        let (raw_w, raw_h) = self.parse_output_resolution();
         let cap = max_texture_dim.max(320);
-        let out_w = out_w.min(cap);
-        let out_h = out_h.min(cap);
-        let scale = self.render_scale_pct.clamp(33, 200) as f64 / 100.0;
-        if self.upscaler == UpscalerMode::None && self.render_scale_pct == 100 {
-            return (out_w, out_h);
+        let max_axis = raw_w.max(raw_h);
+        if max_axis <= cap {
+            return (raw_w, raw_h);
         }
+        let ratio = cap as f64 / max_axis as f64;
         let round_even = |v: f64, min_v: u32| -> u32 {
             let rounded = ((v / 2.0).round() as u32).saturating_mul(2);
             rounded.clamp(min_v, cap)
         };
         (
-            round_even(out_w as f64 * scale, 160),
-            round_even(out_h as f64 * scale, 90),
+            round_even(raw_w as f64 * ratio, 160),
+            round_even(raw_h as f64 * ratio, 90),
+        )
+    }
+
+    /// Computes internal render resolution after applying `render_scale_pct`, rounded to even
+    /// dimensions and proportionally capped by `max_texture_dim`.
+    pub fn compute_internal_resolution(&self, max_texture_dim: u32) -> (u32, u32) {
+        let cap = max_texture_dim.max(320);
+        let (out_w, out_h) = self.compute_output_resolution(cap);
+        let scale = self.render_scale_pct.clamp(33, 200) as f64 / 100.0;
+        if self.upscaler == UpscalerMode::None && self.render_scale_pct == 100 {
+            return (out_w, out_h);
+        }
+        let raw_rw = out_w as f64 * scale;
+        let raw_rh = out_h as f64 * scale;
+        let max_raw = raw_rw.max(raw_rh);
+        let fit = if max_raw > cap as f64 {
+            cap as f64 / max_raw
+        } else {
+            1.0
+        };
+        let round_even = |v: f64, min_v: u32| -> u32 {
+            let rounded = ((v / 2.0).round() as u32).saturating_mul(2);
+            rounded.clamp(min_v, cap)
+        };
+        (
+            round_even(raw_rw * fit, 160),
+            round_even(raw_rh * fit, 90),
         )
     }
 
@@ -818,7 +844,7 @@ mod tests {
         cfg.render_scale_pct = 150;
         assert_eq!(cfg.upscaler_summary_label(), "Native + SSAA · 150%");
         assert_eq!(cfg.compute_internal_resolution(8192), (3840, 2160));
-        assert_eq!(cfg.compute_internal_resolution(2048), (2048, 2048));
+        assert_eq!(cfg.compute_internal_resolution(2048), (2048, 1152));
     }
 
     #[test]
@@ -889,5 +915,26 @@ mod tests {
         });
         assert!(!NativeBenchConfig::is_native_preset_json(&import_only));
         assert!(NativeBenchConfig::try_from_preset_json(&import_only).is_err());
+    }
+
+    #[test]
+    fn preserves_aspect_ratio_when_clamped_by_adapter_limit() {
+        let cfg_4k = NativeBenchConfig {
+            resolution: "3840x2160".to_string(),
+            render_scale_pct: 100,
+            upscaler: UpscalerMode::None,
+            ..Default::default()
+        };
+        assert_eq!(cfg_4k.compute_output_resolution(2048), (2048, 1152));
+        assert_eq!(cfg_4k.compute_internal_resolution(2048), (2048, 1152));
+
+        let cfg_ssaa = NativeBenchConfig {
+            resolution: "2560x1440".to_string(),
+            render_scale_pct: 150,
+            upscaler: UpscalerMode::None,
+            ..Default::default()
+        };
+        assert_eq!(cfg_ssaa.compute_output_resolution(2048), (2048, 1152));
+        assert_eq!(cfg_ssaa.compute_internal_resolution(2048), (2048, 1152));
     }
 }
