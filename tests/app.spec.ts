@@ -1414,6 +1414,7 @@ describe('Tach UI & Design System Contracts', () => {
     store.runStartedAtMs = now - 10_000
     store.iterationStartedAtMs = now - 4_000
     store.completedIterationDurationsMs = [8_000]
+    store.sessionRunIds = ['run-live-1', 'run-live-2']
     store.orchestratorState = {
       phase: 'measured_run',
       runId: 'run-live-2',

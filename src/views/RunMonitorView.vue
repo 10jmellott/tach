@@ -251,14 +251,10 @@ const totalVramMb = computed(() => {
 
 const activeSessionCompletedRuns = computed(() => {
   const presetId = store.orchestratorState.presetId
-  const startedAt = store.runStartedAtMs
-  if (!presetId || startedAt === null) return []
+  if (!presetId || !store.sessionRunIds.length) return []
+  const allowedIds = new Set(store.sessionRunIds)
   return store.activeProfileRuns
-    .filter((r) => !r.isWarmup && r.presetId === presetId && r.status === 'completed')
-    .filter((r) => {
-      const ts = Date.parse(r.startedAtUtc)
-      return Number.isFinite(ts) && ts >= startedAt - 2000
-    })
+    .filter((r) => !r.isWarmup && r.presetId === presetId && r.status === 'completed' && allowedIds.has(r.id))
     .sort((a, z) => a.iterationIndex - z.iterationIndex)
 })
 
@@ -269,28 +265,43 @@ function median(values: number[]): number | null {
   return sorted.length % 2 === 0 ? (sorted[mid - 1]! + sorted[mid]!) / 2 : sorted[mid]!
 }
 
-const estimatedDurations = computed(() => {
+interface EtaSnapshot {
+  sampledAtMs: number
+  estSingleIterMs: number | null
+  currentIterRemainingMs: number | null
+  allItersRemainingMs: number | null
+  allItersTotalMs: number | null
+}
+
+function computeEtaSnapshot(sampledAtMs: number): EtaSnapshot {
   const st = store.orchestratorState
+  const b = activeBenchmark.value
   const totalIters = Math.max(1, activeTotalIterations.value)
   const completedCount = store.completedIterationDurationsMs.length
   const avgCompletedMs = completedCount
-    ? store.completedIterationDurationsMs.reduce((a, b) => a + b, 0) / completedCount
+    ? store.completedIterationDurationsMs.reduce((a, c) => a + c, 0) / completedCount
     : null
 
   const runElapsedMs =
-    store.runStartedAtMs !== null ? Math.max(0, nowMs.value - store.runStartedAtMs) : null
+    store.runStartedAtMs !== null ? Math.max(0, sampledAtMs - store.runStartedAtMs) : null
   const iterElapsedMs =
-    store.iterationStartedAtMs !== null ? Math.max(0, nowMs.value - store.iterationStartedAtMs) : null
+    store.iterationStartedAtMs !== null ? Math.max(0, sampledAtMs - store.iterationStartedAtMs) : null
 
+  const isNativeRasterMeasured =
+    b?.moduleType === 'gaming' && !st.dryRun && st.phase === 'measured_run' && st.totalSteps > 0
   const hasStepProgress = st.totalSteps > 0 && st.currentStep > 0 && st.phase === 'measured_run'
   const stepFraction = hasStepProgress ? Math.min(1, st.currentStep / st.totalSteps) : 0
 
-  // Estimate duration of a single iteration using live step pace when available,
-  // falling back to average completed iteration duration.
+  // Anchor ETA estimates when a progress sample arrives so ticks count down
+  // instead of re-deriving a slower pace during idle gaps between samples.
   let estSingleIterMs: number | null = null
   let currentIterRemainingMs: number | null = null
 
-  if (hasStepProgress && iterElapsedMs !== null && iterElapsedMs >= 250 && stepFraction > 0) {
+  if (isNativeRasterMeasured) {
+    // For Native Raster, currentStep/totalSteps are measured seconds excluding startup/warmup.
+    estSingleIterMs = st.totalSteps * 1000
+    currentIterRemainingMs = Math.max(0, (st.totalSteps - st.currentStep) * 1000)
+  } else if (hasStepProgress && iterElapsedMs !== null && iterElapsedMs >= 250 && stepFraction > 0) {
     estSingleIterMs = iterElapsedMs / stepFraction
     currentIterRemainingMs = Math.max(0, estSingleIterMs - iterElapsedMs)
   } else if (avgCompletedMs !== null) {
@@ -337,15 +348,60 @@ const estimatedDurations = computed(() => {
   }
 
   return {
+    sampledAtMs,
+    estSingleIterMs,
     currentIterRemainingMs,
     allItersRemainingMs,
     allItersTotalMs,
+  }
+}
+
+const etaSnapshot = ref<EtaSnapshot>(computeEtaSnapshot(nowMs.value))
+
+watch(
+  () => [
+    store.orchestratorState.phase,
+    store.orchestratorState.iteration,
+    store.orchestratorState.totalIterations,
+    store.orchestratorState.currentStep,
+    store.orchestratorState.totalSteps,
+    store.orchestratorState.progressPct,
+    store.orchestratorState.updatedAtUtc,
+    store.completedIterationDurationsMs.length,
+    store.runStartedAtMs,
+    store.iterationStartedAtMs,
+    activeBenchmark.value?.moduleType,
+  ],
+  () => {
+    const sampledAt = Date.now()
+    nowMs.value = sampledAt
+    etaSnapshot.value = computeEtaSnapshot(sampledAt)
+  },
+  { immediate: true }
+)
+
+const estimatedDurations = computed(() => {
+  const snap = etaSnapshot.value
+  const sinceSampleMs = Math.max(0, nowMs.value - snap.sampledAtMs)
+  const runElapsedMs =
+    store.runStartedAtMs !== null ? Math.max(0, nowMs.value - store.runStartedAtMs) : null
+  const iterElapsedMs =
+    store.iterationStartedAtMs !== null ? Math.max(0, nowMs.value - store.iterationStartedAtMs) : null
+  const currentIterRemainingMs =
+    snap.currentIterRemainingMs !== null ? Math.max(0, snap.currentIterRemainingMs - sinceSampleMs) : null
+  const allItersRemainingMs =
+    snap.allItersRemainingMs !== null ? Math.max(0, snap.allItersRemainingMs - sinceSampleMs) : null
+
+  return {
+    currentIterRemainingMs,
+    allItersRemainingMs,
+    allItersTotalMs: snap.allItersTotalMs,
     runElapsedMs,
     iterElapsedMs,
-    estSingleIterMs,
+    estSingleIterMs: snap.estSingleIterMs,
     currentIterRemainingLabel: formatDuration(currentIterRemainingMs),
     allItersRemainingLabel: formatDuration(allItersRemainingMs),
-    allItersTotalLabel: formatDuration(allItersTotalMs),
+    allItersTotalLabel: formatDuration(snap.allItersTotalMs),
     runElapsedLabel: formatDuration(runElapsedMs),
   }
 })
