@@ -355,39 +355,55 @@ fn sd_box(p: vec3<f32>, b: vec3<f32>) -> f32 {
     return length(max(q, vec3<f32>(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
 }
 
-fn map_scene(pos: vec3<f32>, t: f32) -> vec2<f32> {
-    // Rotating Menger-like volumetric core inside a repeating tunnel chamber
-    var p = pos;
-    p.z = p.z - t * 1.4;
-    let cell = floor(p.z / 4.2 + 0.5);
-    let twist = rot2(cell * 0.45 + t * 0.25);
-    let xy = twist * p.xy;
-    p = vec3<f32>(xy.x, xy.y, (fract(p.z / 4.2 + 0.5) - 0.5) * 4.2);
+fn subvolume_density_parity(pos: vec3<f32>, level_scale: f32) -> f32 {
+    let cell = floor(pos * level_scale + vec3<f32>(12.0));
+    let sum = cell.x + cell.y + cell.z;
+    return fract(sum * 0.5) * 2.0;
+}
 
-    var d = sd_box(p, vec3<f32>(1.18, 1.18, 1.18));
+fn map_scene(pos: vec3<f32>, t: f32) -> vec2<f32> {
+    // Centered Menger-like volumetric core with alternating sub-volume density (5 iterations)
+    let p = pos;
+    let core_half = 1.25;
+    var d = sd_box(p, vec3<f32>(core_half, core_half, core_half));
     var s = 1.0;
-    for (var m: i32 = 0; m < 4; m = m + 1) {
-        let a = ((p * s + vec3<f32>(1.0)) - floor((p * s + vec3<f32>(1.0)) * 0.5) * 2.0) - vec3<f32>(1.0);
+    for (var m: i32 = 0; m < 5; m = m + 1) {
+        let parity = subvolume_density_parity(p / core_half, s * 1.5);
+        let level_odd = f32(m - (m / 2) * 2);
+        let dense = abs(parity - level_odd) < 0.5;
+        let cut = select(0.76, 1.18, dense);
+
+        let scaled = p * s + vec3<f32>(1.0);
+        let a = (scaled - floor(scaled * 0.5) * 2.0) - vec3<f32>(1.0);
         s *= 3.0;
         let r = abs(vec3<f32>(1.0) - 3.0 * abs(a));
         let da = max(r.x, r.y);
         let db = max(r.y, r.z);
         let dc = max(r.z, r.x);
-        let c = (min(da, min(db, dc)) - 1.0) / s;
+        let c = (min(da, min(db, dc)) - cut) / s;
         d = max(d, c);
     }
 
-    // Tunnel frame rings
-    let ring = length(pos.xy) - 3.4 + 0.16 * sin(pos.z * 2.0 - t * 2.8);
-    let tunnel = -ring;
-    if (tunnel < d) {
-        return vec2<f32>(tunnel, 2.0);
+    // Outer enclosing chamber sphere far outside the camera orbit for spatial depth
+    let rib = 0.08 * sin(pos.x * 1.4 + t * 0.2) * cos(pos.y * 1.4) * sin(pos.z * 1.4 - t * 0.15);
+    let chamber = 6.8 - length(pos) + rib;
+    if (chamber < d) {
+        return vec2<f32>(chamber, 2.0);
     }
     return vec2<f32>(d, 1.0);
 }
 
+fn sample_subvolume_density(pos: vec3<f32>) -> f32 {
+    let core_half = 1.25;
+    let p_norm = pos / core_half;
+    let p0 = subvolume_density_parity(p_norm, 1.5);
+    let p1 = subvolume_density_parity(p_norm, 4.5);
+    let p2 = subvolume_density_parity(p_norm, 13.5);
+    return p0 * 0.5 + p1 * 0.3 + p2 * 0.2;
+}
+
 fn calc_normal(p: vec3<f32>, t: f32) -> vec3<f32> {
-    let e = vec2<f32>(0.0025, -0.0025);
+    let e = vec2<f32>(0.0012, -0.0012);
     return normalize(
         e.xyy * map_scene(p + e.xyy, t).x +
         e.yyx * map_scene(p + e.yyx, t).x +
@@ -398,14 +414,14 @@ fn calc_normal(p: vec3<f32>, t: f32) -> vec3<f32> {
 
 fn calc_soft_shadow(ro: vec3<f32>, rd: vec3<f32>, t: f32) -> f32 {
     var shade = 1.0;
-    var dist = 0.04;
-    for (var i: i32 = 0; i < 12; i = i + 1) {
+    var dist = 0.03;
+    for (var i: i32 = 0; i < 16; i = i + 1) {
         let h = map_scene(ro + rd * dist, t).x;
-        if (h < 0.001) {
+        if (h < 0.0008) {
             return 0.12;
         }
         shade = min(shade, 8.0 * h / dist);
-        dist += clamp(h, 0.04, 0.45);
+        dist += clamp(h, 0.025, 0.38);
         if (dist > 4.5) {
             break;
         }
@@ -428,11 +444,20 @@ fn fs_main(f: VsOut) -> @location(0) vec4<f32> {
     var ndc = vec2<f32>(f.uv.x * 2.0 - 1.0, 1.0 - f.uv.y * 2.0);
     ndc.x *= aspect;
 
-    let ro = vec3<f32>(sin(t * 0.45) * 0.35, cos(t * 0.38) * 0.35, -3.2);
-    var rd = normalize(vec3<f32>(ndc * 0.85, 1.35));
-    let cam_rot = rot2(sin(t * 0.3) * 0.18);
-    let rxy = cam_rot * rd.xy;
-    rd = vec3<f32>(rxy.x, rxy.y, rd.z);
+    // Smoothly orbit camera around the centered core at a safe radius outside max core extent (~2.17)
+    let cam_angle = t * 0.35;
+    let cam_elev = sin(t * 0.22) * 0.45;
+    let cam_radius = 4.2;
+    let ro = vec3<f32>(
+        cos(cam_elev) * sin(cam_angle),
+        sin(cam_elev),
+        cos(cam_elev) * cos(cam_angle)
+    ) * cam_radius;
+
+    let forward = normalize(-ro);
+    let right = normalize(cross(forward, vec3<f32>(0.0, 1.0, 0.0)));
+    let up = cross(right, forward);
+    let rd = normalize(forward * 1.45 + right * ndc.x * 0.85 + up * ndc.y * 0.85);
 
     var dist_total = 0.0;
     var mat_id = 0.0;
@@ -443,13 +468,13 @@ fn fs_main(f: VsOut) -> @location(0) vec4<f32> {
         }
         let p = ro + rd * dist_total;
         let hit = map_scene(p, t);
-        glow += exp(-abs(hit.x) * 9.0) * 0.015;
-        if (hit.x < 0.0012) {
+        glow += exp(-abs(hit.x) * 10.0) * 0.012;
+        if (hit.x < 0.0008) {
             mat_id = hit.y;
             break;
         }
-        dist_total += hit.x * 0.65;
-        if (dist_total > 36.0) {
+        dist_total += hit.x * 0.62;
+        if (dist_total > 18.0) {
             break;
         }
     }
@@ -458,22 +483,27 @@ fn fs_main(f: VsOut) -> @location(0) vec4<f32> {
     if (mat_id > 0.5) {
         let p = ro + rd * dist_total;
         let n = calc_normal(p, t);
-        let light_dir = normalize(vec3<f32>(0.45, 0.68, -0.58));
-        let rim_dir = normalize(vec3<f32>(-0.62, 0.25, 0.74));
+        let light_dir = normalize(forward * -0.35 + right * 0.68 + up * 0.64);
+        let rim_dir = normalize(forward * 0.65 - right * 0.62 + up * 0.35);
         let diff = max(dot(n, light_dir), 0.0);
         let rim_diff = max(dot(n, rim_dir), 0.0);
         let spec = pow(max(dot(reflect(-light_dir, n), -rd), 0.0), 28.0);
         let rim_spec = pow(max(dot(reflect(-rim_dir, n), -rd), 0.0), 18.0);
-        let shadow = calc_soft_shadow(p + n * 0.012, light_dir, t);
-        let ao0 = clamp(map_scene(p + n * 0.10, t).x / 0.10, 0.10, 1.0);
-        let ao1 = clamp(map_scene(p + n * 0.24, t).x / 0.24, 0.15, 1.0);
-        let ao2 = clamp(map_scene(p + n * 0.48, t).x / 0.48, 0.20, 1.0);
-        let ao = ao0 * 0.50 + ao1 * 0.30 + ao2 * 0.20;
-        let base = select(vec3<f32>(0.18, 0.34, 0.58), vec3<f32>(0.96, 0.64, 0.24), mat_id < 1.5);
-        color = base * ao * (0.20 + diff * shadow * 1.15 + rim_diff * 0.32)
-            + vec3<f32>(0.95, 0.92, 0.88) * spec * shadow * 0.70
-            + vec3<f32>(0.42, 0.72, 1.0) * rim_spec * 0.35;
-        color *= exp(-dist_total * 0.075);
+        let shadow = calc_soft_shadow(p + n * 0.010, light_dir, t);
+        let ao0 = clamp(map_scene(p + n * 0.04, t).x / 0.04, 0.08, 1.0);
+        let ao1 = clamp(map_scene(p + n * 0.12, t).x / 0.12, 0.12, 1.0);
+        let ao2 = clamp(map_scene(p + n * 0.28, t).x / 0.28, 0.18, 1.0);
+        let ao3 = clamp(map_scene(p + n * 0.52, t).x / 0.52, 0.24, 1.0);
+        let ao = ao0 * 0.35 + ao1 * 0.30 + ao2 * 0.20 + ao3 * 0.15;
+
+        let density_mix = sample_subvolume_density(p);
+        let core_base = mix(vec3<f32>(0.34, 0.62, 0.88), vec3<f32>(0.98, 0.64, 0.22), density_mix);
+        let chamber_base = vec3<f32>(0.10, 0.18, 0.32);
+        let base = select(chamber_base, core_base, mat_id < 1.5);
+        color = base * ao * (0.20 + diff * shadow * 1.15 + rim_diff * 0.34)
+            + vec3<f32>(0.95, 0.92, 0.88) * spec * shadow * 0.72
+            + vec3<f32>(0.42, 0.72, 1.0) * rim_spec * 0.38;
+        color *= exp(-dist_total * 0.055);
     }
 
     color += mix(vec3<f32>(0.18, 0.55, 1.0), vec3<f32>(1.0, 0.48, 0.16), 0.5 + 0.5 * sin(t * 0.7)) * glow;

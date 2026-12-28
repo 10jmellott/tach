@@ -262,11 +262,11 @@ pub fn build_fur_torus(quality: QualityTier) -> (Vec<Vertex3D>, Vec<u32>, Vec<In
 
 fn geometry_knot_dims(quality: QualityTier) -> (u32, u32, u32) {
     match quality {
-        QualityTier::Low => (144u32, 20u32, 400u32),
-        QualityTier::Medium => (216, 28, 1_600),
-        QualityTier::High => (324, 40, 4_800),
-        QualityTier::Ultra => (432, 52, 12_000),
-        QualityTier::Extreme => (540, 64, 24_000),
+        QualityTier::Low => (288u32, 40u32, 1_600u32),
+        QualityTier::Medium => (432, 56, 6_400),
+        QualityTier::High => (648, 80, 19_200),
+        QualityTier::Ultra => (864, 104, 48_000),
+        QualityTier::Extreme => (1_080, 128, 96_000),
     }
 }
 
@@ -435,11 +435,11 @@ pub fn geometry_knot_core_index_count(quality: QualityTier) -> u32 {
 /// Generates a beveled monolithic unit pillar and deterministic instanced PBR architectural grid.
 pub fn build_pbr_grid(quality: QualityTier) -> (Vec<Vertex3D>, Vec<u32>, Vec<InstanceData>) {
     let side = match quality {
-        QualityTier::Low => 24usize,
-        QualityTier::Medium => 34,
-        QualityTier::High => 52,
-        QualityTier::Ultra => 68,
-        QualityTier::Extreme => 92,
+        QualityTier::Low => 48usize,
+        QualityTier::Medium => 68,
+        QualityTier::High => 104,
+        QualityTier::Ultra => 136,
+        QualityTier::Extreme => 184,
     };
 
     // Unit box centered on X/Z, spanning Y in [0, 1] with crisp face normals.
@@ -752,16 +752,16 @@ mod tests {
     }
 
     #[test]
-    fn high_tier_complexity_matches_doubled_targets() {
+    fn high_tier_complexity_matches_targets() {
         let (_, _, fur_inst) = build_fur_torus(QualityTier::High);
         assert_eq!(fur_inst.len(), 72);
 
         let (_, _, knot_inst) = build_geometry_knot(QualityTier::High);
         let knot_core_tris = geometry_knot_core_index_count(QualityTier::High) / 3;
-        assert_eq!(knot_inst.len(), 4_801);
-        assert!(knot_core_tris >= 25_000, "got {knot_core_tris} core tris");
+        assert_eq!(knot_inst.len(), 19_201);
+        assert!(knot_core_tris >= 100_000, "got {knot_core_tris} core tris");
 
         let (_, _, grid_inst) = build_pbr_grid(QualityTier::High);
-        assert_eq!(grid_inst.len(), 2_704);
+        assert_eq!(grid_inst.len(), 10_816);
     }
 }

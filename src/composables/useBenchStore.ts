@@ -593,7 +593,7 @@ const store = reactive({
     presets.value = await bridge.listPresets()
     dbDiagnostics.value = await bridge.getDbDiagnostics()
   },
-  startRun: async (profileId: string, presetId: string, dryRun: boolean) => {
+  startRun: async (profileId: string, presetId: string, dryRun: boolean, iterations?: number) => {
     tokenOutputBuffer.value = ''
     thermalAlert.value = null
     runFailureAlert.value = null
@@ -602,7 +602,7 @@ const store = reactive({
     runStartedAtMs.value = nowMs
     completedIterationDurationsMs.value = []
     sessionRunIds.value = []
-    const next = await bridge.startRun(profileId, presetId, dryRun)
+    const next = await bridge.startRun(profileId, presetId, dryRun, iterations)
     iterationStartedAtMs.value = next.phase === 'measured_run' ? nowMs : null
     if (next.phase === 'measured_run' && next.runId) {
       sessionRunIds.value = [next.runId]

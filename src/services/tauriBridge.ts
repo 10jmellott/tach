@@ -783,15 +783,24 @@ export const bridge = {
     return { ...simOrchState }
   },
 
-  async startRun(profileId: string, presetId: string, dryRun: boolean): Promise<OrchestratorState> {
-    if (isTauriRuntime()) return invoke('start_run', { profileId, presetId, dryRun })
+  async startRun(profileId: string, presetId: string, dryRun: boolean, iterations?: number): Promise<OrchestratorState> {
+    if (isTauriRuntime()) {
+      return invoke('start_run', {
+        profileId,
+        presetId,
+        dryRun,
+        iterations: iterations != null ? Math.max(1, Math.round(iterations)) : null,
+      })
+    }
     simAbortFlag = false
     const preset = simPresets.find((p) => p.id === presetId) ?? simPresets[0]!
     // ComfyUI caches node outputs internally unless a seed parameter is randomized.
     const totalIterations =
       preset.moduleType === 'comfyui' && !presetHasRandomSeeds(preset.configJson)
         ? 1
-        : simSettings.measuredIterations
+        : iterations != null
+          ? Math.max(1, Math.round(iterations))
+          : simSettings.measuredIterations
     emitSimState({
       phase: 'preflight',
       runId: `sim-${Date.now()}`,
