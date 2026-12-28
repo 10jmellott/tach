@@ -572,7 +572,27 @@ function applyPromptTemplate(tpl: (typeof BUILT_IN_PROMPTS)[number]) {
 }
 
 function triggerWorkflowImport() {
-  workflowInputRef.value?.click()
+  const input =
+    workflowInputRef.value ??
+    (document.getElementById('comfy-workflow-json-input') as HTMLInputElement | null)
+  if (!input) {
+    toast.push({
+      title: 'File picker unavailable',
+      description: 'Could not find the ComfyUI workflow file input.',
+      variant: 'error',
+    })
+    return
+  }
+  input.value = ''
+  if (typeof input.showPicker === 'function') {
+    try {
+      input.showPicker()
+      return
+    } catch {
+      // Fall back to click() when showPicker() is unsupported or blocked by WebView.
+    }
+  }
+  input.click()
 }
 
 function triggerImageUpload(field: ComfyInputField) {
@@ -1461,9 +1481,12 @@ async function pingEndpoint() {
       <div v-else-if="activeDialogModule === 'comfyui'" class="gbs-stack gbs-editor-body">
         <div class="gbs-import-row">
           <input
+            id="comfy-workflow-json-input"
             ref="workflowInputRef"
             type="file"
             accept=".json,application/json"
+            tabindex="-1"
+            aria-hidden="true"
             class="gbs-hidden-file"
             @change="onWorkflowFileSelected"
           />
@@ -1861,7 +1884,20 @@ async function pingEndpoint() {
 }
 
 .gbs-hidden-file {
-  display: none;
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .gbs-textarea-field {
