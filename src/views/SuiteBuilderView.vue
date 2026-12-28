@@ -901,6 +901,39 @@ async function pingEndpoint() {
     testing.value = false
   }
 }
+
+const startingQuickTestId = ref<string | null>(null)
+
+async function quickTestBenchmark(preset: SuitePreset) {
+  if (startingQuickTestId.value || store.isRunActive) return
+  if (!store.activeProfileId) {
+    toast.push({
+      title: 'No active profile',
+      description: 'Create or select a hardware profile before running a quick test.',
+      variant: 'warning',
+    })
+    return
+  }
+  startingQuickTestId.value = preset.id
+  store.selectedPresetId = preset.id
+  try {
+    await store.startRun(store.activeProfileId, preset.id, false, 1)
+    store.setActiveView('monitor')
+    toast.push({
+      title: 'Quick test started',
+      description: `Running "${preset.presetName}" (1 iteration).`,
+      variant: 'info',
+    })
+  } catch (err) {
+    toast.push({
+      title: 'Could not start quick test',
+      description: err instanceof Error ? err.message : String(err),
+      variant: 'error',
+    })
+  } finally {
+    startingQuickTestId.value = null
+  }
+}
 </script>
 
 <template>
@@ -1039,6 +1072,18 @@ async function pingEndpoint() {
                   <AyuButton
                     v-if="!row.isArchived && row.validationStatus !== 'missing'"
                     size="sm"
+                    variant="secondary"
+                    title="Run a single-iteration live test immediately"
+                    :loading="startingQuickTestId === row.id"
+                    :disabled="store.isRunActive || Boolean(startingQuickTestId)"
+                    @click.stop="quickTestBenchmark(row.raw as SuitePreset)"
+                  >
+                    <AyuIcon name="zap" size="sm" />
+                    Quick Test
+                  </AyuButton>
+                  <AyuButton
+                    v-if="!row.isArchived && row.validationStatus !== 'missing'"
+                    size="sm"
                     variant="soft"
                     @click.stop="() => { store.selectedPresetId = row.id; store.setActiveView('monitor') }"
                   >
@@ -1156,6 +1201,18 @@ async function pingEndpoint() {
               </template>
               <template #cell-actions="{ row }">
                 <div class="gbs-actions">
+                  <AyuButton
+                    v-if="!row.isArchived && isComfyRunAvailable(row.validation as ComfyWorkflowValidation | null)"
+                    size="sm"
+                    variant="secondary"
+                    title="Run a single-iteration live test immediately"
+                    :loading="startingQuickTestId === row.id"
+                    :disabled="store.isRunActive || Boolean(startingQuickTestId)"
+                    @click.stop="quickTestBenchmark(row.raw as SuitePreset)"
+                  >
+                    <AyuIcon name="zap" size="sm" />
+                    Quick Test
+                  </AyuButton>
                   <AyuButton
                     v-if="!row.isArchived && isComfyRunAvailable(row.validation as ComfyWorkflowValidation | null)"
                     size="sm"
@@ -1308,6 +1365,18 @@ async function pingEndpoint() {
               </template>
               <template #cell-actions="{ row }">
                 <div class="gbs-actions">
+                  <AyuButton
+                    v-if="!row.isArchived"
+                    size="sm"
+                    variant="secondary"
+                    title="Run a single-iteration live test immediately"
+                    :loading="startingQuickTestId === row.id"
+                    :disabled="store.isRunActive || Boolean(startingQuickTestId)"
+                    @click.stop="quickTestBenchmark(row.raw as SuitePreset)"
+                  >
+                    <AyuIcon name="zap" size="sm" />
+                    Quick Test
+                  </AyuButton>
                   <AyuButton
                     v-if="!row.isArchived"
                     size="sm"

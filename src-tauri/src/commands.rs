@@ -148,6 +148,7 @@ pub fn start_run(
     profile_id: String,
     preset_id: String,
     dry_run: bool,
+    iterations: Option<u32>,
 ) -> Result<OrchestratorState, String> {
     start_benchmark_run(
         app,
@@ -157,6 +158,7 @@ pub fn start_run(
         profile_id,
         preset_id,
         dry_run,
+        iterations,
     )
 }
 

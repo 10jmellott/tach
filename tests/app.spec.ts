@@ -1406,4 +1406,99 @@ describe('Tach UI & Design System Contracts', () => {
     store.orchestratorState = { ...store.orchestratorState, phase: 'idle' }
     await store.deletePreset(preset.id)
   })
+
+  it('starts a single-iteration live run from the Benchmarks tab Quick Test button without changing saved iterations', async () => {
+    const store = useBenchStore()
+    await store.init()
+    const profile = store.profiles[0] ?? await store.createProfile({
+      label: 'Quick Test GPU',
+      gpuVendor: 'NVIDIA',
+      gpuName: 'GeForce RTX 4090',
+      vramMb: 24576,
+      driverVersion: '570.00',
+      vbios: null,
+      cpuName: 'Ryzen 9 9950X',
+      ramGb: 64,
+      rebarEnabled: true,
+      hagsEnabled: true,
+      monitorConfigJson: '{}',
+      ambientTempC: 22,
+      notes: null,
+      gpuCatalogId: null,
+      gpuArchitecture: null,
+      gpuMemoryType: 'GDDR6X',
+      gpuMemoryBusBit: 384,
+      gpuMemoryBandwidthGbps: 1008,
+      gpuPcieInterface: 'PCIe 4.0 x16',
+      gpuTdpW: 450,
+      gpuFp8Native: true,
+      cpuCatalogId: null,
+      cpuVendor: 'AMD',
+      cpuArchitecture: null,
+      cpuSocket: 'AM5',
+      cpuCores: 16,
+      cpuThreads: 32,
+      chipsetId: null,
+      chipsetName: null,
+      motherboardModel: null,
+      biosVersion: null,
+      ramCatalogId: null,
+      ramType: 'DDR5',
+      ramSpeedMts: 6000,
+      ramTimings: null,
+      ramChannels: 'Dual',
+      ramEcc: false,
+      storageSpec: null,
+      psuSpec: null,
+      osVersion: null,
+      powerPlan: null,
+      chassisCooling: null,
+    })
+    store.activeProfileId = profile.id
+    const preset = await store.createPreset(
+      'llm',
+      'Quick Test LLM',
+      JSON.stringify({ modelName: 'llama3.2:latest', endpointType: 'openai', numCtx: 4096, targetInputTokens: 512, maxTokens: 128 }),
+    )
+    const savedIterations = store.settings.measuredIterations
+    const startRunSpy = vi.spyOn(bridge, 'startRun').mockResolvedValue({
+      phase: 'preflight',
+      runId: 'quick-test-run-1',
+      profileId: profile.id,
+      presetId: preset.id,
+      iteration: 0,
+      totalIterations: 1,
+      progressPct: 5,
+      message: 'Preflight checks…',
+      dryRun: false,
+      currentStep: 0,
+      totalSteps: 128,
+      latestTtftMs: null,
+      latestDecodeTps: null,
+      latestFps: null,
+      latestFrameTimeMs: null,
+      updatedAtUtc: new Date().toISOString(),
+    })
+
+    setActiveView('suite')
+    const wrapper = mount(App)
+    await flushPromises()
+
+    const row = wrapper.findAll('tr').find((tr) => tr.text().includes('Quick Test LLM'))
+    expect(row).toBeTruthy()
+    const quickBtn = row!.findAll('button').find((b) => b.text().trim() === 'Quick Test')
+    expect(quickBtn).toBeTruthy()
+
+    await quickBtn!.trigger('click')
+    await flushPromises()
+
+    expect(startRunSpy).toHaveBeenCalledTimes(1)
+    expect(startRunSpy).toHaveBeenCalledWith(profile.id, preset.id, false, 1)
+    expect(store.selectedPresetId).toBe(preset.id)
+    expect(store.activeView).toBe('monitor')
+    expect(store.settings.measuredIterations).toBe(savedIterations)
+
+    store.orchestratorState = { ...store.orchestratorState, phase: 'idle' }
+    await store.deletePreset(preset.id)
+  })
 })

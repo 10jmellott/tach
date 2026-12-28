@@ -1,6 +1,7 @@
 use super::geometry::{
-    build_fur_torus, build_geometry_knot, build_hud_font_atlas, build_pbr_grid,
-    geometry_knot_core_index_count, InstanceData, Mat4, Vertex3D,
+    build_fur_torus, build_geometry_knot, build_hud_font_atlas, build_material_texture_layer,
+    build_pbr_grid, geometry_knot_core_index_count, material_texture_spec, InstanceData, Mat4,
+    Vertex3D,
 };
 use super::shaders::{
     FUR_TORUS_WGSL, HUD_OVERLAY_WGSL, PBR_MESH_WGSL, SHADER_TUNNEL_WGSL, UPSCALER_WGSL,
@@ -209,6 +210,8 @@ pub struct NativeRenderer {
 
     // Scene resources
     scene_uniform_buf: wgpu::Buffer,
+    _material_tex: wgpu::Texture,
+    material_layer_count: u32,
     scene_bind_group: wgpu::BindGroup,
     scene_pipeline: wgpu::RenderPipeline,
     vertex_buf: Option<wgpu::Buffer>,
@@ -391,13 +394,81 @@ impl NativeRenderer {
         };
 
         // --- Scene pipeline ---
+        let limits = device.limits();
+        let (mat_dim, material_layer_count) = material_texture_spec(
+            config.quality,
+            limits.max_texture_dimension_2d,
+            limits.max_texture_array_layers,
+        );
+        let material_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("tach_material_tex_array"),
+            size: wgpu::Extent3d {
+                width: mat_dim,
+                height: mat_dim,
+                depth_or_array_layers: material_layer_count,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2Array),
+        });
+        for layer in 0..material_layer_count {
+            let pixels = build_material_texture_layer(mat_dim, layer);
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &material_tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: layer,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &pixels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(mat_dim * 4),
+                    rows_per_image: Some(mat_dim),
+                },
+                wgpu::Extent3d {
+                    width: mat_dim,
+                    height: mat_dim,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        let material_view = material_tex.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            array_layer_count: Some(material_layer_count),
+            ..Default::default()
+        });
+        let material_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("tach_material_sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            address_mode_w: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+
         let scene_uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("tach_scene_uniform"),
             contents: bytemuck::bytes_of(&SceneUniform {
                 view_proj: Mat4::identity().0,
                 model: Mat4::identity().0,
                 camera_pos: [0.0, 0.0, 5.0, 1.0],
-                time_quality: [0.0, config.quality.level_u32() as f32, 0.0, 0.0],
+                time_quality: [
+                    0.0,
+                    config.quality.level_u32() as f32,
+                    material_layer_count as f32,
+                    0.0,
+                ],
                 resolution: [render_w as f32, render_h as f32, target_w as f32, target_h as f32],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -405,24 +476,52 @@ impl NativeRenderer {
 
         let scene_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("tach_scene_bgl"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
         });
         let scene_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("tach_scene_bg"),
             layout: &scene_bgl,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: scene_uniform_buf.as_entire_binding(),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: scene_uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&material_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&material_sampler),
+                },
+            ],
         });
         let scene_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("tach_scene_pl"),
@@ -893,6 +992,8 @@ impl NativeRenderer {
             target_format,
             target_is_srgb,
             scene_uniform_buf,
+            _material_tex: material_tex,
+            material_layer_count,
             scene_bind_group,
             scene_pipeline,
             vertex_buf,
@@ -968,7 +1069,12 @@ impl NativeRenderer {
             view_proj: proj.multiply(view).0,
             model: model.0,
             camera_pos: [eye[0], eye[1], eye[2], 1.0],
-            time_quality: [elapsed_s, self.config.quality.level_u32() as f32, 0.0, 0.0],
+            time_quality: [
+                elapsed_s,
+                self.config.quality.level_u32() as f32,
+                self.material_layer_count as f32,
+                0.0,
+            ],
             resolution: [
                 self.render_w as f32,
                 self.render_h as f32,

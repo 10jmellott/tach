@@ -66,6 +66,7 @@ impl Orchestrator {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn start_benchmark_run(
     app: AppHandle,
     db: Arc<Database>,
@@ -74,6 +75,7 @@ pub fn start_benchmark_run(
     profile_id: String,
     preset_id: String,
     dry_run: bool,
+    iterations_override: Option<u32>,
 ) -> Result<OrchestratorState, String> {
     if orchestrator.is_active() {
         return Err("A benchmark run is already in progress.".to_string());
@@ -86,6 +88,8 @@ pub fn start_benchmark_run(
     // ComfyUI caches node outputs internally unless a seed parameter is randomized.
     let total_iterations = if preset.module_type == ModuleType::Comfyui && !has_random_seeds(&cfg) {
         1
+    } else if let Some(n) = iterations_override {
+        n.max(1)
     } else {
         settings.measured_iterations.max(1)
     };
