@@ -503,221 +503,6 @@ impl Database {
             .map_err(|e| e.to_string())?;
 
         if preset_count == 0 {
-            let llm_presets = vec![
-                (
-                    "LLM-Short-QA",
-                    "Short QA — Baseline Latency",
-                    json!({
-                        "category": "Baseline Latency",
-                        "targetInputTokens": 100,
-                        "maxTokens": 256,
-                        "temperature": 0.0,
-                        "seed": 42,
-                        "numCtx": 2048,
-                        "modelMatrixId": "LLM-Fast-Dense",
-                        "modelName": "gemma-4-12b-unified",
-                        "quantLabel": "UD-Q4_K_XL",
-                        "endpointType": "ollama",
-                        "prompt": "Explain in concise technical bullet points how PCIe 4.0 x16 bandwidth interacts with VRAM capacity when running quantized 12B language models locally."
-                    }),
-                ),
-                (
-                    "LLM-Code-Gen",
-                    "Code Gen — Synthetic Throughput",
-                    json!({
-                        "category": "Synthetic Throughput",
-                        "targetInputTokens": 400,
-                        "maxTokens": 768,
-                        "temperature": 0.0,
-                        "seed": 42,
-                        "numCtx": 4096,
-                        "modelMatrixId": "LLM-MoE-Primary",
-                        "modelName": "gemma-4-26b-a4b-moe",
-                        "quantLabel": "UD-Q4_K_XL",
-                        "endpointType": "ollama",
-                        "prompt": "Write a complete Rust module implementing a lock-free ring buffer with unit tests for 500ms telemetry sampling, documenting memory ordering invariants clearly."
-                    }),
-                ),
-                (
-                    "LLM-RAG-Med",
-                    "RAG Medium — Prefill Stress (4K)",
-                    json!({
-                        "category": "Prefill Stress (4K)",
-                        "targetInputTokens": 2048,
-                        "maxTokens": 256,
-                        "temperature": 0.0,
-                        "seed": 42,
-                        "numCtx": 4096,
-                        "modelMatrixId": "LLM-MoE-Primary",
-                        "modelName": "gemma-4-26b-a4b-moe",
-                        "quantLabel": "UD-Q4_K_XL",
-                        "endpointType": "openai",
-                        "prompt": "Summarize key architectural trade-offs across the provided hardware telemetry specification excerpts focusing on TTFT, prefill bandwidth, and thermal equilibrium."
-                    }),
-                ),
-                (
-                    "LLM-RAG-Long",
-                    "RAG Long — Context Scaling (8K)",
-                    json!({
-                        "category": "Context Scaling (8K)",
-                        "targetInputTokens": 8192,
-                        "maxTokens": 256,
-                        "temperature": 0.0,
-                        "seed": 42,
-                        "numCtx": 8192,
-                        "modelMatrixId": "LLM-MoE-Large",
-                        "modelName": "qwen4-35b-a3b",
-                        "quantLabel": "UD-Q4_K_XL",
-                        "endpointType": "openai",
-                        "prompt": "Analyze the 8K-token benchmark trace excerpt and identify any KV-cache eviction events, PCIe spillover penalties, or clock throttling anomalies."
-                    }),
-                ),
-                (
-                    "LLM-Reasoning",
-                    "Reasoning — Power/Thermal Soak",
-                    json!({
-                        "category": "Power/Thermal Soak",
-                        "targetInputTokens": 300,
-                        "maxTokens": 1024,
-                        "temperature": 0.0,
-                        "seed": 42,
-                        "numCtx": 4096,
-                        "modelMatrixId": "LLM-Dense-Ceiling",
-                        "modelName": "qwen-3.8-27b-dense",
-                        "quantLabel": "UD-Q4_K_M",
-                        "endpointType": "ollama",
-                        "prompt": "Derive the electro-thermal energy budget of sustained decode loops comparing GDDR6 vs GDDR6X memory subsystems under 16 GB VRAM saturation and partial DDR5 spillover."
-                    }),
-                ),
-            ];
-
-            for (id, name, cfg) in llm_presets {
-                conn.execute(
-                    "INSERT INTO suite_presets (id, module_type, preset_name, config_json, is_locked, schema_version) VALUES (?1, 'llm', ?2, ?3, 0, 1)",
-                    params![id, name, cfg.to_string()],
-                )
-                .map_err(|e| e.to_string())?;
-            }
-
-            let comfy_presets = vec![
-                (
-                    "IMG-ZImage-Turbo-Speed",
-                    "Z-Image Turbo (6B INT8)",
-                    json!({
-                        "baseModel": "Z-Image Turbo (6B, Apache 2.0)",
-                        "precision": "INT8",
-                        "vramEstimateGb": 6.2,
-                        "resolution": "1024x1024",
-                        "steps": 8,
-                        "cfg": 1.0,
-                        "sampler": "Euler",
-                        "scheduler": "Normal",
-                        "seed": 104729,
-                        "batchSize": 1,
-                        "intent": "High-speed low-step latency and images/minute baseline.",
-                        "workflow": { "prompt": { "3": { "class_type": "KSampler", "inputs": { "seed": 104729, "steps": 8, "cfg": 1.0, "sampler_name": "euler" } } } }
-                    }),
-                ),
-                (
-                    "IMG-FLUX3-Klein-Gen",
-                    "FLUX 3 Image Klein (5.6B INT8)",
-                    json!({
-                        "baseModel": "FLUX 3 Image Klein (5.6B, Oct 2026)",
-                        "precision": "INT8",
-                        "vramEstimateGb": 8.0,
-                        "resolution": "1024x1024",
-                        "steps": 16,
-                        "cfg": 3.5,
-                        "sampler": "FlowMatchEuler",
-                        "scheduler": "Simple",
-                        "seed": 208391,
-                        "batchSize": 1,
-                        "intent": "Modern unified text-to-image + editing architecture parity.",
-                        "workflow": { "prompt": { "3": { "class_type": "KSampler", "inputs": { "seed": 208391, "steps": 16, "cfg": 3.5, "sampler_name": "flow_match_euler" } } } }
-                    }),
-                ),
-                (
-                    "IMG-Krea2-Turbo-Photo",
-                    "Krea 2 Turbo (12B DiT FP8)",
-                    json!({
-                        "baseModel": "Krea 2 Turbo (12B DiT)",
-                        "precision": "FP8",
-                        "vramEstimateGb": 12.6,
-                        "resolution": "1024x1024",
-                        "steps": 8,
-                        "cfg": 2.0,
-                        "sampler": "DPM++ 2M",
-                        "scheduler": "Normal",
-                        "seed": 309142,
-                        "batchSize": 1,
-                        "intent": "Near-ceiling 16 GB VRAM capacity stress; RDNA 2 lacks native FP8.",
-                        "workflow": { "prompt": { "3": { "class_type": "KSampler", "inputs": { "seed": 309142, "steps": 8, "cfg": 2.0, "sampler_name": "dpmpp_2m" } } } }
-                    }),
-                ),
-                (
-                    "IMG-QwenImage21-Text",
-                    "Qwen-Image-2.1 (7B+8B INT8)",
-                    json!({
-                        "baseModel": "Qwen-Image-2.1 / Turbo",
-                        "precision": "INT8",
-                        "vramEstimateGb": 11.5,
-                        "resolution": "1024x1024",
-                        "steps": 25,
-                        "cfg": 4.0,
-                        "sampler": "DPM++ 2M Karras",
-                        "scheduler": "Karras",
-                        "seed": 412887,
-                        "batchSize": 1,
-                        "intent": "Multimodal text-encoder overhead and signage/typography clarity.",
-                        "workflow": { "prompt": { "3": { "class_type": "KSampler", "inputs": { "seed": 412887, "steps": 25, "cfg": 4.0, "sampler_name": "dpmpp_2m_karras" } } } }
-                    }),
-                ),
-                (
-                    "IMG-HiRes-Batch-Stress",
-                    "HiRes Batch Stress (B4)",
-                    json!({
-                        "baseModel": "Z-Image Turbo (6B INT8) / HiDream-O1-Image",
-                        "precision": "INT8",
-                        "vramEstimateGb": 14.2,
-                        "resolution": "1024x1024",
-                        "steps": 8,
-                        "cfg": 1.0,
-                        "sampler": "Euler",
-                        "scheduler": "Normal",
-                        "seed": 104729,
-                        "batchSize": 4,
-                        "intent": "Parallel tensor throughput, batch memory pressure, and thermal saturation.",
-                        "workflow": { "prompt": { "3": { "class_type": "KSampler", "inputs": { "seed": 104729, "steps": 8, "batch_size": 4 } } } }
-                    }),
-                ),
-                (
-                    "IMG-Custom-JSON",
-                    "Custom ComfyUI API Workflow",
-                    json!({
-                        "baseModel": "User-Defined (e.g. SDXL reference or custom DiT)",
-                        "precision": "Configurable",
-                        "vramEstimateGb": 0,
-                        "resolution": "1024x1024",
-                        "steps": 20,
-                        "cfg": 5.0,
-                        "sampler": "Euler",
-                        "scheduler": "Normal",
-                        "seed": 42,
-                        "batchSize": 1,
-                        "intent": "Import custom ComfyUI API JSON workflow with pinned model hash.",
-                        "workflow": {}
-                    }),
-                ),
-            ];
-
-            for (id, name, cfg) in comfy_presets {
-                conn.execute(
-                    "INSERT INTO suite_presets (id, module_type, preset_name, config_json, is_locked, schema_version) VALUES (?1, 'comfyui', ?2, ?3, 0, 1)",
-                    params![id, name, cfg.to_string()],
-                )
-                .map_err(|e| e.to_string())?;
-            }
-
             let gaming_presets = vec![
                 (
                     "GAME-POE2-4K",
@@ -1313,6 +1098,25 @@ impl Database {
         .map_err(|e| format!("Failed to create preset: {e}"))?;
         drop(conn);
         self.get_preset(&id)
+    }
+
+    pub fn rename_preset(&self, id: &str, preset_name: &str) -> Result<SuitePreset, String> {
+        let trimmed_name = preset_name.trim();
+        if trimmed_name.is_empty() {
+            return Err("Benchmark name cannot be empty.".to_string());
+        }
+        let conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        let updated = conn
+            .execute(
+                "UPDATE suite_presets SET preset_name = ?1 WHERE id = ?2",
+                params![trimmed_name, id],
+            )
+            .map_err(|e| format!("Failed to rename preset: {e}"))?;
+        if updated == 0 {
+            return Err(format!("Preset '{id}' not found."));
+        }
+        drop(conn);
+        self.get_preset(id)
     }
 
     pub fn set_preset_archived(&self, id: &str, archived: bool) -> Result<SuitePreset, String> {
@@ -2524,11 +2328,14 @@ mod tests {
         assert_eq!(updated.ram_gb, 96);
         assert!(updated.ram_ecc);
 
+        let preset = db
+            .create_preset(ModuleType::Llm, "Delete Guard LLM", r#"{"modelName":"test"}"#)
+            .unwrap();
         let now = Utc::now().to_rfc3339();
         db.insert_run(&BenchmarkRun {
             id: "run-delete-guard".into(),
             profile_id: created.id.clone(),
-            preset_id: "LLM-Short-QA".into(),
+            preset_id: preset.id,
             status: RunStatus::Completed,
             is_warmup: false,
             iteration_index: 1,
@@ -2594,11 +2401,14 @@ mod tests {
     fn enforces_preset_lock_after_completed_run() {
         let db = Database::open_in_memory().unwrap();
         let profile = db.create_profile(sample_profile_input("Lock Test Rig")).unwrap();
+        let created_preset = db
+            .create_preset(ModuleType::Llm, "Lock Test LLM", r#"{"modelName":"test"}"#)
+            .unwrap();
         let now = Utc::now().to_rfc3339();
         db.insert_run(&BenchmarkRun {
             id: "run-lock-test".into(),
             profile_id: profile.id,
-            preset_id: "LLM-Short-QA".into(),
+            preset_id: created_preset.id.clone(),
             status: RunStatus::Completed,
             is_warmup: false,
             iteration_index: 1,
@@ -2610,31 +2420,34 @@ mod tests {
         })
         .unwrap();
 
-        let preset = db.get_preset("LLM-Short-QA").unwrap();
+        let preset = db.get_preset(&created_preset.id).unwrap();
         assert!(preset.is_locked);
-        assert!(db.update_preset_config("LLM-Short-QA", "{}").is_err());
+        assert!(db.update_preset_config(&created_preset.id, "{}").is_err());
 
         // Deleting the last completed run must unlock the preset so it can be edited or removed.
         db.delete_run("run-lock-test").unwrap();
-        let unlocked = db.get_preset("LLM-Short-QA").unwrap();
+        let unlocked = db.get_preset(&created_preset.id).unwrap();
         assert!(!unlocked.is_locked);
-        assert!(db.delete_preset("LLM-Short-QA").is_ok());
+        assert!(db.delete_preset(&created_preset.id).is_ok());
     }
 
     #[test]
     fn reconciles_stale_preset_locks_on_startup() {
         let db = Database::open_in_memory().unwrap();
+        let created_preset = db
+            .create_preset(ModuleType::Llm, "Stale Lock LLM", r#"{"modelName":"test"}"#)
+            .unwrap();
         {
             let conn = db.conn.lock().unwrap();
             conn.execute(
-                "UPDATE suite_presets SET is_locked = 1 WHERE id = 'LLM-Short-QA'",
-                [],
+                "UPDATE suite_presets SET is_locked = 1 WHERE id = ?1",
+                params![created_preset.id],
             )
             .unwrap();
         }
-        assert!(db.get_preset("LLM-Short-QA").unwrap().is_locked);
+        assert!(db.get_preset(&created_preset.id).unwrap().is_locked);
         db.seed_defaults().unwrap();
-        assert!(!db.get_preset("LLM-Short-QA").unwrap().is_locked);
+        assert!(!db.get_preset(&created_preset.id).unwrap().is_locked);
     }
 
     #[test]

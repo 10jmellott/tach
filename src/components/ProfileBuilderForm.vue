@@ -264,6 +264,10 @@ async function autoDetectSystem() {
     if (info.osVersion) form.osVersion = info.osVersion
     if (info.powerPlan) form.powerPlan = info.powerPlan
     if (typeof info.hagsEnabled === 'boolean') form.hagsEnabled = info.hagsEnabled
+    if (info.vbios) form.vbios = info.vbios
+    if (typeof info.rebarEnabled === 'boolean') form.rebarEnabled = info.rebarEnabled
+    if (info.gpuTdpW != null && !form.gpuTdpW) form.gpuTdpW = String(info.gpuTdpW)
+    if (info.gpuPcieInterface && !form.gpuPcieInterface) form.gpuPcieInterface = info.gpuPcieInterface
 
     if (info.displays[0]) {
       form.primaryDisplay = info.displays[0].spec

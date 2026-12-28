@@ -391,7 +391,7 @@ impl Default for AppSettings {
             thermal_hotspot_limit_c: 110.0,
             thermal_hold_seconds: 3,
             ollama_endpoint: "http://127.0.0.1:11434".to_string(),
-            openai_endpoint: "http://127.0.0.1:1234".to_string(),
+            openai_endpoint: String::new(),
             comfyui_endpoint: "http://127.0.0.1:8188".to_string(),
             presentmon_path: "PresentMon.exe".to_string(),
             global_hotkey: "Ctrl+Shift+F10".to_string(),
@@ -737,6 +737,22 @@ pub struct DbDiagnostics {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolDownloadResult {
+    pub tool: String,
+    pub version: String,
+    pub exe_path: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolPaths {
+    pub lhm_exe_path: Option<String>,
+    pub presentmon_exe_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExportFormat {
     Html,
@@ -779,5 +795,9 @@ pub struct DetectedSystemInfo {
     pub os_version: Option<String>,
     pub power_plan: Option<String>,
     pub hags_enabled: Option<bool>,
+    pub vbios: Option<String>,
+    pub rebar_enabled: Option<bool>,
+    pub gpu_tdp_w: Option<i64>,
+    pub gpu_pcie_interface: Option<String>,
     pub displays: Vec<DetectedDisplay>,
 }

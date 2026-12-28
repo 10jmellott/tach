@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   AyuAlert,
   AyuBadge,
@@ -8,6 +8,7 @@ import {
   AyuToastViewport,
   AyuToggleGroup,
   useAyuTheme,
+  useToast,
 } from '@10jmellott/ayu-radix'
 import type { AyuAppearance } from '@10jmellott/ayu-radix'
 import { useBenchStore } from '@/composables/useBenchStore'
@@ -30,9 +31,43 @@ interface SidebarNavSection {
 
 const { appearance, accentColor, radius, scaling, panelBackground } = useAyuTheme()
 const store = useBenchStore()
+const toast = useToast()
 const mobileSidebarOpen = ref(false)
 
+watch(
+  () => store.runFailureAlert,
+  (alert) => {
+    if (!alert) return
+    toast.push({
+      title: alert.title,
+      description: alert.message,
+      variant: 'error',
+    })
+  }
+)
+
 let endpointTimer: ReturnType<typeof setInterval> | null = null
+
+const endpointRecheckMs = computed(() =>
+  store.fastRecheckActive || store.elevationStatus?.isElevated ? 15_000 : 60_000
+)
+
+function scheduleEndpointTimer(intervalMs: number) {
+  if (endpointTimer) {
+    clearInterval(endpointTimer)
+    endpointTimer = null
+  }
+  endpointTimer = setInterval(() => {
+    void store.checkEndpoints()
+    if (intervalMs <= 15_000) {
+      void store.pollTelemetryNow()
+    }
+  }, intervalMs)
+}
+
+watch(endpointRecheckMs, (ms) => {
+  scheduleEndpointTimer(ms)
+})
 
 onMounted(() => {
   if (typeof window !== 'undefined' && !window.localStorage.getItem('ayu-radix-theme-config')) {
@@ -40,10 +75,11 @@ onMounted(() => {
   }
   void store.init().then(() => {
     void store.checkEndpoints()
+    if (store.elevationStatus?.isElevated || store.fastRecheckActive) {
+      void store.pollTelemetryNow()
+    }
   })
-  endpointTimer = setInterval(() => {
-    void store.checkEndpoints()
-  }, 60_000)
+  scheduleEndpointTimer(endpointRecheckMs.value)
 })
 
 onUnmounted(() => {
@@ -53,12 +89,80 @@ onUnmounted(() => {
   }
 })
 
-const endpointStrip = computed(() => [
-  { key: 'ollama', label: 'Ollama', url: store.settings.ollamaEndpoint },
-  { key: 'openai', label: 'OpenAI SSE', url: store.settings.openaiEndpoint },
-  { key: 'comfyui', label: 'ComfyUI', url: store.settings.comfyuiEndpoint },
-  { key: 'presentmon', label: 'PresentMon', url: store.settings.presentmonPath },
-])
+const endpointStrip = computed(() => {
+  const items: Array<{
+    key: string
+    label: string
+    title: string
+    tone: 'success' | 'error' | 'warning' | 'neutral'
+    isMetrics?: boolean
+  }> = []
+
+  const candidates = [
+    { key: 'ollama', label: 'Ollama', url: store.settings.ollamaEndpoint?.trim() || '' },
+    { key: 'openai', label: 'OpenAI SSE', url: store.settings.openaiEndpoint?.trim() || '' },
+    { key: 'comfyui', label: 'ComfyUI', url: store.settings.comfyuiEndpoint?.trim() || '' },
+    {
+      key: 'presentmon',
+      label: 'PresentMon',
+      url:
+        store.settings.presentmonPath?.trim() &&
+        store.settings.presentmonPath.trim() !== 'PresentMon.exe'
+          ? store.settings.presentmonPath.trim()
+          : '',
+    },
+  ]
+
+  for (const ep of candidates) {
+    if (!ep.url) continue
+    const h = healthFor(ep.url)
+    const tone: 'success' | 'error' | 'neutral' = h
+      ? h.reachable
+        ? 'success'
+        : 'error'
+      : 'neutral'
+    items.push({
+      key: ep.key,
+      label: ep.label,
+      title: h ? `${ep.url} — ${h.reachable ? 'Connected' : h.details || 'Not responding'}` : ep.url,
+      tone,
+    })
+  }
+
+  const providerSetting = store.settings.sensorProvider?.trim()
+  if (providerSetting) {
+    const sample = store.latestTelemetry
+    const sampleProvider = sample?.provider?.trim().toLowerCase()
+    const hasRealSample = Boolean(sampleProvider && sampleProvider !== 'simulated')
+    if (providerSetting === 'simulated') {
+      items.push({
+        key: 'metrics',
+        label: 'Metrics',
+        title: 'Simulated telemetry active',
+        tone: 'warning',
+        isMetrics: true,
+      })
+    } else if (hasRealSample) {
+      items.push({
+        key: 'metrics',
+        label: 'Metrics',
+        title: `Reporting via ${sample!.provider} (${sample!.gpuTempC.toFixed(1)}°C, ${sample!.coreClockMhz.toFixed(0)} MHz)`,
+        tone: 'success',
+        isMetrics: true,
+      })
+    } else {
+      items.push({
+        key: 'metrics',
+        label: 'Metrics',
+        title: 'GPU metrics not reporting — open Settings → GPU Telemetry Setup',
+        tone: 'error',
+        isMetrics: true,
+      })
+    }
+  }
+
+  return items
+})
 
 function healthFor(url: string) {
   return store.endpointHealth.find((e) => e.endpointUrl === url)
@@ -121,6 +225,17 @@ function onAppearanceChange(value: string | string[]) {
     appearance.value = next as AyuAppearance
   }
 }
+
+const statusLiveMetrics = computed(() => {
+  const t = store.latestTelemetry
+  if (!t) return null
+  const temp =
+    t.hotspotTempC > t.gpuTempC + 0.1
+      ? `${t.gpuTempC.toFixed(1)}°C / ${t.hotspotTempC.toFixed(1)}°C`
+      : `${t.gpuTempC.toFixed(1)}°C`
+  const vramGb = (t.vramUsedMb / 1024).toFixed(1)
+  return `${temp} · ${t.coreClockMhz.toFixed(0)}/${t.memClockMhz.toFixed(0)} MHz · ${t.powerW.toFixed(0)}W · ${t.gpuUtilPct.toFixed(0)}% · ${vramGb} GB VRAM`
+})
 
 const liveReadout = computed(() => {
   const t = store.latestTelemetry
@@ -228,21 +343,37 @@ const phaseTone = computed(() => {
                   </div>
                 </div>
 
-                <div class="gbs-sidebar-foot" aria-label="Local endpoints status">
+                <div v-if="endpointStrip.length" class="gbs-sidebar-foot" aria-label="Local endpoints status">
                   <div class="gbs-sidebar-foot__heading">Endpoints</div>
                   <div class="gbs-sidebar-endpoints">
                     <div
                       v-for="ep in endpointStrip"
                       :key="ep.key"
                       class="gbs-sidebar-ep"
-                      :title="ep.url"
+                      :title="ep.title"
                     >
                       <AyuBadge
-                        :tone="healthFor(ep.url)?.reachable ? 'success' : 'neutral'"
+                        :tone="ep.tone"
                         variant="soft"
-                        dot
+                        :dot="!ep.isMetrics"
                         mono
                       >
+                        <svg
+                          v-if="ep.isMetrics"
+                          viewBox="0 0 24 24"
+                          width="11"
+                          height="11"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2.2"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          class="gbs-ep-icon"
+                          aria-hidden="true"
+                        >
+                          <path d="M12 14l4-4" />
+                          <path d="M3.34 19a10 10 0 1 1 17.32 0" />
+                        </svg>
                         {{ ep.label }}
                       </AyuBadge>
                     </div>
@@ -265,6 +396,16 @@ const phaseTone = computed(() => {
               {{ store.thermalAlert.message }}
             </AyuAlert>
 
+            <AyuAlert
+              v-if="store.runFailureAlert"
+              tone="error"
+              :title="store.runFailureAlert.title"
+              dismissible
+              @dismiss="store.runFailureAlert = null"
+            >
+              {{ store.runFailureAlert.message }}
+            </AyuAlert>
+
             <slot />
           </div>
         </main>
@@ -272,13 +413,12 @@ const phaseTone = computed(() => {
 
       <footer class="gbs-status-bar" aria-label="System telemetry status">
         <div class="gbs-status-bar__left">
-          <span class="gbs-status-item">SQLite {{ store.dbDiagnostics?.journalMode ?? 'WAL' }}</span>
           <span class="gbs-status-item">Sensor: <strong>{{ store.latestTelemetry?.provider ?? 'init' }}</strong></span>
         </div>
 
         <div class="gbs-status-bar__center">
-          <span class="gbs-status-item">
-            Thermal cap: {{ store.settings.thermalCoreLimitC }}°C / {{ store.settings.thermalHotspotLimitC }}°C
+          <span class="gbs-status-item tabular-nums">
+            {{ statusLiveMetrics ?? 'Awaiting live GPU metrics' }}
           </span>
         </div>
 
@@ -445,6 +585,12 @@ const phaseTone = computed(() => {
   display: flex;
   align-items: center;
   min-width: 0;
+}
+
+.gbs-ep-icon {
+  flex-shrink: 0;
+  margin-inline-end: 4px;
+  vertical-align: -1px;
 }
 
 .gbs-sidebar-foot__label {

@@ -19,6 +19,13 @@ import type { TableColumn, TableRow } from '@10jmellott/ayu-radix/components/Tab
 import type { TabItem } from '@10jmellott/ayu-radix/components/Tabs.vue'
 import { useBenchStore } from '@/composables/useBenchStore'
 import { bridge } from '@/services/tauriBridge'
+import {
+  applyComfyFieldEdits,
+  parseComfyWorkflowNodes,
+  summarizeComfyWorkflow,
+  type ComfyInputField,
+  type ComfyNodeGroup,
+} from '@/utils/comfyWorkflow'
 import type { ComfyWorkflowValidation, OllamaPullProgress, SuitePreset } from '@/types/bench'
 
 const store = useBenchStore()
@@ -46,9 +53,52 @@ const editorOpen = ref(false)
 const editingBenchmark = ref<SuitePreset | null>(null)
 const creatingModuleType = ref<'llm' | 'comfyui' | null>(null)
 const newPresetName = ref('')
+const selectedPromptLabel = ref('')
 const showArchived = ref(false)
 const workflowInputRef = ref<HTMLInputElement | null>(null)
-const importedVars = ref<string[]>([])
+const imageInputRef = ref<HTMLInputElement | null>(null)
+const activeImageUploadField = ref<ComfyInputField | null>(null)
+const uploadingImageKey = ref<string | null>(null)
+const comfyNodeGroups = ref<ComfyNodeGroup[]>([])
+const comfyFieldFilter = ref('')
+const comfyWorkflowError = ref('')
+
+const confirmAction = ref<'archive' | 'delete' | null>(null)
+
+function resetConfirmAction() {
+  confirmAction.value = null
+}
+
+const nameChanged = computed(() => {
+  const b = editingBenchmark.value
+  if (!b || creatingModuleType.value) return false
+  const trimmed = newPresetName.value.trim()
+  return Boolean(trimmed) && trimmed !== b.presetName
+})
+
+const filteredComfyNodeGroups = computed(() => {
+  const q = comfyFieldFilter.value.trim().toLowerCase()
+  if (!q) return comfyNodeGroups.value
+  return comfyNodeGroups.value
+    .map((group) => {
+      const groupMatches =
+        group.title.toLowerCase().includes(q) ||
+        group.classType.toLowerCase().includes(q) ||
+        group.nodeId.toLowerCase().includes(q)
+      if (groupMatches) return group
+      const fields = group.fields.filter(
+        (f) =>
+          f.inputName.toLowerCase().includes(q) ||
+          f.stringValue.toLowerCase().includes(q)
+      )
+      return fields.length ? { ...group, fields } : null
+    })
+    .filter((g): g is ComfyNodeGroup => Boolean(g))
+})
+
+const totalComfyFields = computed(() =>
+  comfyNodeGroups.value.reduce((acc, g) => acc + g.fields.length, 0)
+)
 
 const activeDialogModule = computed<'llm' | 'comfyui' | null>(() => {
   if (creatingModuleType.value) return creatingModuleType.value
@@ -71,61 +121,20 @@ function isComfyRunAvailable(validation: ComfyWorkflowValidation | null): boolea
   )
 }
 
-const BUILT_IN_PROMPTS: { id: string; label: string; targetInputTokens: number; maxTokens: number; numCtx: number; prompt: string }[] = [
-  {
-    id: 'short-qa',
-    label: 'Short QA',
-    targetInputTokens: 100,
-    maxTokens: 256,
-    numCtx: 2048,
-    prompt: 'Explain in concise bullet points how GPU VRAM capacity and memory bandwidth affect local language model inference.',
-  },
-  {
-    id: 'code-gen',
-    label: 'Code Gen',
-    targetInputTokens: 400,
-    maxTokens: 768,
-    numCtx: 4096,
-    prompt: 'Write a clean, well-typed TypeScript utility that computes median, p95, mean, and coefficient of variation for an array of frame times in milliseconds.',
-  },
-  {
-    id: 'rag-summary',
-    label: 'RAG Summary',
-    targetInputTokens: 2048,
-    maxTokens: 256,
-    numCtx: 4096,
-    prompt: 'Summarize the following technical specification into key hardware constraints, thermal limits, and recommended power delivery requirements.',
-  },
-  {
-    id: 'reasoning',
-    label: 'Reasoning',
-    targetInputTokens: 300,
-    maxTokens: 1024,
-    numCtx: 4096,
-    prompt: 'Compare two workstation GPUs with identical 16 GB VRAM capacity where one has 30% higher memory bandwidth and native FP8 support. Walk through trade-offs step by step.',
-  },
-]
+import { BUILT_IN_PROMPTS } from '../data/builtInPrompts'
 
 const llmForm = reactive({
   modelName: '',
   endpointType: 'ollama',
   numCtx: '4096',
-  targetInputTokens: '400',
-  maxTokens: '512',
-  temperature: '0.0',
+  targetInputTokens: '4096',
+  maxTokens: '4096',
+  temperature: '0.3',
   seed: '42',
   prompt: '',
 })
 
 const imgForm = reactive({
-  resolution: '1024x1024',
-  steps: '8',
-  batchSize: '1',
-  sampler: 'Euler',
-  cfg: '1.0',
-  seed: '42',
-  modelName: '',
-  prompt: '',
   workflowJson: '',
 })
 
@@ -319,17 +328,19 @@ async function validateAllComfyBenchmarks() {
 }
 
 async function validateDialogComfyWorkflow() {
-  const b = editingBenchmark.value
-  if (!b) return
+  const targetId = editingBenchmark.value?.id ?? 'draft'
   validatingComfy.value = true
   try {
+    const wfJson = comfyNodeGroups.value.length
+      ? applyComfyFieldEdits(imgForm.workflowJson, comfyNodeGroups.value)
+      : imgForm.workflowJson
     const results = await bridge.validateComfyUiWorkflows(store.settings.comfyuiEndpoint, [
-      { id: b.id, workflowJson: imgForm.workflowJson },
+      { id: targetId, workflowJson: wfJson },
     ])
     const res = results[0] ?? null
     dialogComfyValidation.value = res
-    if (res) {
-      comfyValidations.value = { ...comfyValidations.value, [b.id]: res }
+    if (res && editingBenchmark.value) {
+      comfyValidations.value = { ...comfyValidations.value, [editingBenchmark.value.id]: res }
     }
   } finally {
     validatingComfy.value = false
@@ -355,32 +366,26 @@ function openCreator(moduleType: 'llm' | 'comfyui') {
   editingBenchmark.value = null
   creatingModuleType.value = moduleType
   newPresetName.value = ''
-  importedVars.value = []
+  confirmAction.value = null
+  selectedPromptLabel.value = moduleType === 'llm' ? (BUILT_IN_PROMPTS[0]?.label ?? '') : ''
+  comfyNodeGroups.value = []
+  comfyFieldFilter.value = ''
+  comfyWorkflowError.value = ''
   dialogComfyValidation.value = null
   if (moduleType === 'llm') {
     Object.assign(llmForm, {
       modelName: ollamaModels.value[0] ?? '',
       endpointType: 'ollama',
       numCtx: '4096',
-      targetInputTokens: '400',
-      maxTokens: '512',
-      temperature: '0.0',
+      targetInputTokens: '4096',
+      maxTokens: '4096',
+      temperature: '0.3',
       seed: '42',
       prompt: BUILT_IN_PROMPTS[0]?.prompt ?? '',
     })
     if (!ollamaReachable.value) void refreshOllamaModels()
   } else {
-    Object.assign(imgForm, {
-      resolution: '1024x1024',
-      steps: '8',
-      batchSize: '1',
-      sampler: 'Euler',
-      cfg: '1.0',
-      seed: '42',
-      modelName: '',
-      prompt: '',
-      workflowJson: '',
-    })
+    imgForm.workflowJson = ''
   }
   editorOpen.value = true
 }
@@ -389,7 +394,10 @@ function openEditor(preset: SuitePreset) {
   creatingModuleType.value = null
   newPresetName.value = preset.presetName
   editingBenchmark.value = preset
-  importedVars.value = []
+  confirmAction.value = null
+  comfyNodeGroups.value = []
+  comfyFieldFilter.value = ''
+  comfyWorkflowError.value = ''
   dialogComfyValidation.value = null
   const c = parseCfg(preset.configJson)
   if (preset.moduleType === 'llm') {
@@ -397,9 +405,9 @@ function openEditor(preset: SuitePreset) {
       modelName: c.modelName ? String(c.modelName) : '',
       endpointType: c.endpointType ? String(c.endpointType) : 'ollama',
       numCtx: c.numCtx != null ? String(c.numCtx) : '4096',
-      targetInputTokens: c.targetInputTokens != null ? String(c.targetInputTokens) : '400',
-      maxTokens: c.maxTokens != null ? String(c.maxTokens) : '512',
-      temperature: c.temperature != null ? String(c.temperature) : '0.0',
+      targetInputTokens: c.targetInputTokens != null ? String(c.targetInputTokens) : '4096',
+      maxTokens: c.maxTokens != null ? String(c.maxTokens) : '4096',
+      temperature: c.temperature != null ? String(c.temperature) : '0.3',
       seed: c.seed != null ? String(c.seed) : '42',
       prompt: c.prompt ? String(c.prompt) : '',
     })
@@ -407,91 +415,79 @@ function openEditor(preset: SuitePreset) {
       void refreshOllamaModels()
     }
   } else {
-    Object.assign(imgForm, {
-      resolution: c.resolution ? String(c.resolution) : '1024x1024',
-      steps: c.steps != null ? String(c.steps) : '8',
-      batchSize: c.batchSize != null ? String(c.batchSize) : '1',
-      sampler: c.sampler ? String(c.sampler) : 'Euler',
-      cfg: c.cfg != null ? String(c.cfg) : '1.0',
-      seed: c.seed != null ? String(c.seed) : '42',
-      modelName: c.modelName ? String(c.modelName) : '',
-      prompt: c.prompt ? String(c.prompt) : '',
-      workflowJson: getComfyWorkflowJsonFromConfig(c),
-    })
+    const wfJson = getComfyWorkflowJsonFromConfig(c)
+    imgForm.workflowJson = wfJson
+    const savedRandomSeeds = Array.isArray(c.randomSeeds)
+      ? c.randomSeeds.filter((x): x is string => typeof x === 'string')
+      : []
+    comfyNodeGroups.value = parseComfyWorkflowNodes(wfJson, { randomSeeds: savedRandomSeeds })
     dialogComfyValidation.value = comfyValidations.value[preset.id] ?? null
   }
   editorOpen.value = true
 }
 
+const MAX_INPUT_TOKENS = 4096
+
+function clampInputTokens(value: string | number): number {
+  const n = Number(value) || 0
+  return Math.min(Math.max(n, 0), MAX_INPUT_TOKENS)
+}
+
+function autofillBenchmarkName() {
+  const model = llmForm.modelName.trim()
+  const label = selectedPromptLabel.value || 'Custom Prompt'
+  newPresetName.value = model ? `${model} - ${label}` : label
+}
+
 function applyPromptTemplate(tpl: (typeof BUILT_IN_PROMPTS)[number]) {
-  llmForm.targetInputTokens = String(tpl.targetInputTokens)
-  llmForm.maxTokens = String(tpl.maxTokens)
-  llmForm.numCtx = String(tpl.numCtx)
+  selectedPromptLabel.value = tpl.label
   llmForm.prompt = tpl.prompt
-  toast.push({
-    title: `Loaded "${tpl.label}" prompt`,
-    description: 'Review parameters and click Save Benchmark.',
-    variant: 'info',
-  })
 }
 
 function triggerWorkflowImport() {
   workflowInputRef.value?.click()
 }
 
-/**
- * Parses a ComfyUI API-format workflow JSON and extracts common benchmark parameters.
- */
-function extractComfyVariables(raw: string): string[] {
-  const captured: string[] = []
-  const doc = JSON.parse(raw) as Record<string, { class_type?: string; inputs?: Record<string, unknown> }>
-  let width: number | undefined
-  let height: number | undefined
+function triggerImageUpload(field: ComfyInputField) {
+  activeImageUploadField.value = field
+  imageInputRef.value?.click()
+}
 
-  for (const node of Object.values(doc)) {
-    if (!node || typeof node !== 'object' || !node.inputs) continue
-    const inp = node.inputs
-    const cls = node.class_type ?? ''
-
-    if (typeof inp.width === 'number' && typeof inp.height === 'number' && width == null) {
-      width = inp.width
-      height = inp.height
-      imgForm.resolution = `${width}x${height}`
-      captured.push(`size=${imgForm.resolution}`)
-    }
-    if (typeof inp.batch_size === 'number') {
-      imgForm.batchSize = String(inp.batch_size)
-      captured.push(`batch=${inp.batch_size}`)
-    }
-    if (typeof inp.steps === 'number') {
-      imgForm.steps = String(inp.steps)
-      captured.push(`steps=${inp.steps}`)
-    }
-    if (typeof inp.cfg === 'number') {
-      imgForm.cfg = String(inp.cfg)
-      captured.push(`cfg=${inp.cfg}`)
-    }
-    if (typeof inp.sampler_name === 'string') {
-      imgForm.sampler = inp.sampler_name
-      captured.push(`sampler=${inp.sampler_name}`)
-    }
-    if (typeof inp.seed === 'number') {
-      imgForm.seed = String(inp.seed)
-      captured.push(`seed=${inp.seed}`)
-    }
-    if ((cls.includes('Checkpoint') || cls.includes('UNET')) && !imgForm.modelName) {
-      const m = inp.ckpt_name ?? inp.unet_name
-      if (typeof m === 'string') {
-        imgForm.modelName = m
-        captured.push(`model=${m}`)
-      }
-    }
-    if (cls === 'CLIPTextEncode' && typeof inp.text === 'string' && inp.text.trim() && !imgForm.prompt) {
-      imgForm.prompt = inp.text.trim()
-      captured.push('prompt')
-    }
+async function onInputImageSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  const field = activeImageUploadField.value
+  if (!file || !field) {
+    input.value = ''
+    return
   }
-  return captured
+
+  uploadingImageKey.value = field.key
+  try {
+    const buffer = await file.arrayBuffer()
+    const bytes = Array.from(new Uint8Array(buffer))
+    const uploadedName = await bridge.uploadComfyUiImage(
+      store.settings.comfyuiEndpoint,
+      file.name,
+      bytes
+    )
+    field.stringValue = uploadedName
+    toast.push({
+      title: 'Input image uploaded',
+      description: `Uploaded "${uploadedName}" to ComfyUI and cached locally for future runs.`,
+      variant: 'success',
+    })
+  } catch (err) {
+    toast.push({
+      title: 'Image upload failed',
+      description: err instanceof Error ? err.message : String(err),
+      variant: 'error',
+    })
+  } finally {
+    uploadingImageKey.value = null
+    activeImageUploadField.value = null
+    input.value = ''
+  }
 }
 
 async function onWorkflowFileSelected(event: Event) {
@@ -500,23 +496,33 @@ async function onWorkflowFileSelected(event: Event) {
   if (!file) return
   try {
     const raw = await file.text()
-    imgForm.workflowJson = raw
-    imgForm.prompt = ''
-    imgForm.modelName = ''
-    const vars = extractComfyVariables(raw)
-    importedVars.value = vars
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('Workflow JSON must be an object keyed by node ID.')
+    }
+    const pretty = JSON.stringify(parsed, null, 2)
+    imgForm.workflowJson = pretty
+    if (creatingModuleType.value === 'comfyui' && !newPresetName.value.trim()) {
+      newPresetName.value = file.name.replace(/\.[^/.]+$/, '').trim()
+    }
+    comfyNodeGroups.value = parseComfyWorkflowNodes(pretty, { defaultRandomSeeds: true })
+    comfyFieldFilter.value = ''
+    comfyWorkflowError.value = ''
+    const fieldCount = comfyNodeGroups.value.reduce((acc, g) => acc + g.fields.length, 0)
     toast.push({
       title: 'ComfyUI workflow imported',
-      description: vars.length
-        ? `Captured: ${vars.join(', ')}`
-        : 'Workflow JSON loaded (no standard sampler/size nodes detected).',
+      description: fieldCount
+        ? `Exposed ${fieldCount} input field(s) across ${comfyNodeGroups.value.length} node(s).`
+        : 'Workflow JSON loaded (no editable scalar input fields detected).',
       variant: 'success',
     })
     await validateDialogComfyWorkflow()
   } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    comfyWorkflowError.value = msg
     toast.push({
       title: 'Invalid workflow JSON',
-      description: err instanceof Error ? err.message : String(err),
+      description: msg,
       variant: 'error',
     })
   } finally {
@@ -524,7 +530,35 @@ async function onWorkflowFileSelected(event: Event) {
   }
 }
 
+function buildComfyConfigPayload(): Record<string, unknown> {
+  const updatedWorkflowJson = comfyNodeGroups.value.length
+    ? applyComfyFieldEdits(imgForm.workflowJson, comfyNodeGroups.value)
+    : imgForm.workflowJson
+  const summary = summarizeComfyWorkflow(updatedWorkflowJson)
+  const randomSeeds = comfyNodeGroups.value
+    .flatMap((g) => g.fields)
+    .filter((f) => f.isSeed && f.randomSeed)
+    .map((f) => f.key)
+  return {
+    resolution: summary.resolution || undefined,
+    steps: summary.steps ?? undefined,
+    batchSize: summary.batchSize ?? undefined,
+    sampler: summary.sampler || undefined,
+    cfg: summary.cfg ?? undefined,
+    seed: summary.seed ?? undefined,
+    randomSeeds,
+    modelName: summary.modelName || undefined,
+    prompt: summary.prompt || undefined,
+    workflowJson: updatedWorkflowJson,
+  }
+}
+
 async function toggleArchivePreset(preset: SuitePreset) {
+  if (!preset.isArchived && confirmAction.value !== 'archive') {
+    confirmAction.value = 'archive'
+    return
+  }
+  confirmAction.value = null
   const next = !preset.isArchived
   try {
     const updated = await store.setPresetArchived(preset.id, next)
@@ -556,23 +590,13 @@ async function duplicatePreset(preset: SuitePreset) {
           modelName: llmForm.modelName.trim(),
           endpointType: llmForm.endpointType,
           numCtx: Number(llmForm.numCtx) || 4096,
-          targetInputTokens: Number(llmForm.targetInputTokens) || 0,
-          maxTokens: Number(llmForm.maxTokens) || 256,
-          temperature: Number(llmForm.temperature) || 0,
+          targetInputTokens: clampInputTokens(llmForm.targetInputTokens),
+          maxTokens: Number(llmForm.maxTokens) || 4096,
+          temperature: Number.isFinite(Number(llmForm.temperature)) ? Number(llmForm.temperature) : 0.3,
           seed: Number(llmForm.seed) || 42,
           prompt: llmForm.prompt,
         }
-      : {
-          resolution: imgForm.resolution.trim() || '1024x1024',
-          steps: Number(imgForm.steps) || 8,
-          batchSize: Number(imgForm.batchSize) || 1,
-          sampler: imgForm.sampler.trim() || 'Euler',
-          cfg: Number(imgForm.cfg) || 1.0,
-          seed: Number(imgForm.seed) || 42,
-          modelName: imgForm.modelName.trim(),
-          prompt: imgForm.prompt,
-          workflowJson: imgForm.workflowJson,
-        }
+      : buildComfyConfigPayload()
 
   const existing = parseCfg(preset.configJson)
   const nextCfg = { ...existing, ...cfgObj }
@@ -597,6 +621,11 @@ async function duplicatePreset(preset: SuitePreset) {
 }
 
 async function removePreset(preset: SuitePreset) {
+  if (confirmAction.value !== 'delete') {
+    confirmAction.value = 'delete'
+    return
+  }
+  confirmAction.value = null
   try {
     await store.deletePreset(preset.id)
     editorOpen.value = false
@@ -625,23 +654,13 @@ async function saveBenchmark() {
           modelName: llmForm.modelName.trim(),
           endpointType: llmForm.endpointType,
           numCtx: Number(llmForm.numCtx) || 4096,
-          targetInputTokens: Number(llmForm.targetInputTokens) || 0,
-          maxTokens: Number(llmForm.maxTokens) || 256,
-          temperature: Number(llmForm.temperature) || 0,
+          targetInputTokens: clampInputTokens(llmForm.targetInputTokens),
+          maxTokens: Number(llmForm.maxTokens) || 4096,
+          temperature: Number.isFinite(Number(llmForm.temperature)) ? Number(llmForm.temperature) : 0.3,
           seed: Number(llmForm.seed) || 42,
           prompt: llmForm.prompt,
         }
-      : {
-          resolution: imgForm.resolution.trim() || '1024x1024',
-          steps: Number(imgForm.steps) || 8,
-          batchSize: Number(imgForm.batchSize) || 1,
-          sampler: imgForm.sampler.trim() || 'Euler',
-          cfg: Number(imgForm.cfg) || 1.0,
-          seed: Number(imgForm.seed) || 42,
-          modelName: imgForm.modelName.trim(),
-          prompt: imgForm.prompt,
-          workflowJson: imgForm.workflowJson,
-        }
+      : buildComfyConfigPayload()
 
   if (creatingModuleType.value) {
     const trimmedName = newPresetName.value.trim()
@@ -675,15 +694,29 @@ async function saveBenchmark() {
 
   const b = editingBenchmark.value
   if (!b) return
-  const existing = parseCfg(b.configJson)
-  const nextCfg = { ...existing, ...cfgObj }
+  const trimmedName = newPresetName.value.trim()
+  if (!trimmedName) {
+    toast.push({
+      title: 'Missing name',
+      description: 'Benchmark name cannot be empty.',
+      variant: 'warning',
+    })
+    return
+  }
 
   try {
-    await store.updatePresetConfig(b.id, JSON.stringify(nextCfg, null, 2))
+    if (trimmedName !== b.presetName) {
+      await store.renamePreset(b.id, trimmedName)
+    }
+    if (!b.isLocked) {
+      const existing = parseCfg(b.configJson)
+      const nextCfg = { ...existing, ...cfgObj }
+      await store.updatePresetConfig(b.id, JSON.stringify(nextCfg, null, 2))
+    }
     editorOpen.value = false
     toast.push({
-      title: 'Benchmark saved',
-      description: `${b.presetName} updated.`,
+      title: b.isLocked ? 'Benchmark renamed' : 'Benchmark saved',
+      description: `${trimmedName} updated.`,
       variant: 'success',
     })
   } catch (err) {
@@ -999,18 +1032,34 @@ async function pingEndpoint() {
     <AyuDialog
       v-model="editorOpen"
       :title="creatingModuleType ? (creatingModuleType === 'llm' ? 'Add LLM Benchmark' : 'Add Image Benchmark') : (editingBenchmark?.presetName ?? 'Configure Benchmark')"
-      :description="creatingModuleType ? 'Create a new reusable benchmark configuration.' : (editingBenchmark?.isLocked ? 'This benchmark has recorded runs and is locked from modification. Archive it or create a new benchmark.' : 'Adjust parameters and prompt template for this benchmark.')"
+      :description="creatingModuleType ? 'Create a new reusable benchmark configuration.' : (editingBenchmark?.isLocked ? 'This benchmark has recorded runs so parameters are locked. You can still rename or archive it.' : 'Adjust name, parameters, and prompt template for this benchmark.')"
     >
-      <div v-if="creatingModuleType" class="gbs-stack-sm" style="margin-bottom: var(--space-3)">
-        <AyuInput
-          v-model="newPresetName"
-          label="Benchmark Name"
-          :placeholder="creatingModuleType === 'llm' ? 'e.g. Llama 3.2 — Short QA' : 'e.g. SDXL Base — 1024x1024'"
-          required
-        />
+      <div class="gbs-stack-sm" style="margin-bottom: var(--space-3)">
+        <div class="gbs-model-select-row">
+          <div style="flex: 1; min-width: 0">
+            <AyuInput
+              v-model="newPresetName"
+              label="Benchmark Name"
+              :placeholder="activeDialogModule === 'llm' ? 'e.g. Llama 3.2 — Short QA' : 'e.g. SDXL Base — 1024x1024'"
+              required
+            />
+          </div>
+          <AyuButton
+            v-if="creatingModuleType === 'llm'"
+            type="button"
+            size="md"
+            variant="secondary"
+            class="gbs-model-refresh-btn"
+            title="Automatic: name as Model - Prompt"
+            aria-label="Automatic benchmark name"
+            @click="autofillBenchmarkName"
+          >
+            <AyuIcon name="sparkles" size="sm" />
+          </AyuButton>
+        </div>
       </div>
 
-      <div v-if="activeDialogModule === 'llm'" class="gbs-stack">
+      <div v-if="activeDialogModule === 'llm'" class="gbs-stack gbs-editor-body">
         <div class="gbs-form-grid">
           <div v-if="llmForm.endpointType === 'ollama'" class="gbs-model-select-row">
             <div style="flex: 1; min-width: 0">
@@ -1023,7 +1072,7 @@ async function pingEndpoint() {
             </div>
             <AyuButton
               type="button"
-              size="sm"
+              size="md"
               variant="secondary"
               class="gbs-model-refresh-btn"
               :loading="loadingModels"
@@ -1043,7 +1092,7 @@ async function pingEndpoint() {
             ]"
           />
           <AyuInput v-model="llmForm.numCtx" label="Context Window" inputmode="numeric" mono />
-          <AyuInput v-model="llmForm.targetInputTokens" label="Input Tokens" inputmode="numeric" mono />
+          <AyuInput v-model="llmForm.targetInputTokens" :label="`Input Tokens (max ${MAX_INPUT_TOKENS})`" inputmode="numeric" mono @blur="llmForm.targetInputTokens = String(clampInputTokens(llmForm.targetInputTokens))" />
           <AyuInput v-model="llmForm.maxTokens" label="Max Output Tokens" inputmode="numeric" mono />
           <AyuInput v-model="llmForm.temperature" label="Temperature" inputmode="numeric" mono />
           <AyuInput v-model="llmForm.seed" label="Seed" inputmode="numeric" mono />
@@ -1112,7 +1161,7 @@ async function pingEndpoint() {
         </div>
       </div>
 
-      <div v-else-if="activeDialogModule === 'comfyui'" class="gbs-stack">
+      <div v-else-if="activeDialogModule === 'comfyui'" class="gbs-stack gbs-editor-body">
         <div class="gbs-import-row">
           <input
             ref="workflowInputRef"
@@ -1120,6 +1169,13 @@ async function pingEndpoint() {
             accept=".json,application/json"
             class="gbs-hidden-file"
             @change="onWorkflowFileSelected"
+          />
+          <input
+            ref="imageInputRef"
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/tiff"
+            class="gbs-hidden-file"
+            @change="onInputImageSelected"
           />
           <div class="gbs-actions">
             <AyuButton type="button" variant="secondary" @click="triggerWorkflowImport">
@@ -1130,16 +1186,25 @@ async function pingEndpoint() {
               type="button"
               variant="ghost"
               :loading="validatingComfy"
+              :disabled="!imgForm.workflowJson.trim()"
               @click="validateDialogComfyWorkflow"
             >
               <AyuIcon name="check" size="sm" />
               Validate Workflow
             </AyuButton>
           </div>
-          <span v-if="importedVars.length" class="gbs-muted-sm">
-            Captured: {{ importedVars.join(' · ') }}
+          <span v-if="comfyNodeGroups.length" class="gbs-muted-sm">
+            {{ totalComfyFields }} input field(s) across {{ comfyNodeGroups.length }} node(s)
           </span>
         </div>
+
+        <AyuCallout
+          v-if="comfyWorkflowError"
+          tone="error"
+          title="Invalid Workflow JSON"
+        >
+          {{ comfyWorkflowError }}
+        </AyuCallout>
 
         <AyuCallout
           v-if="dialogComfyValidation && dialogComfyValidation.status === 'missing_models'"
@@ -1173,20 +1238,108 @@ async function pingEndpoint() {
           {{ dialogComfyValidation.details }}
         </AyuCallout>
 
-        <div class="gbs-form-grid">
-          <AyuInput v-model="imgForm.resolution" label="Size (WxH)" mono placeholder="1024x1024" />
-          <AyuInput v-model="imgForm.steps" label="Steps" inputmode="numeric" mono />
-          <AyuInput v-model="imgForm.batchSize" label="Batch Size" inputmode="numeric" mono />
-          <AyuInput v-model="imgForm.sampler" label="Sampler" mono placeholder="Euler" />
-          <AyuInput v-model="imgForm.cfg" label="CFG Scale" inputmode="numeric" mono />
-          <AyuInput v-model="imgForm.seed" label="Seed" inputmode="numeric" mono />
-          <AyuInput v-model="imgForm.modelName" label="Model / Checkpoint" mono placeholder="Auto-filled from JSON" />
-        </div>
+        <template v-if="comfyNodeGroups.length">
+          <AyuInput
+            v-model="comfyFieldFilter"
+            icon="search"
+            placeholder="Filter nodes or input fields (e.g. seed, prompt, steps, lora)…"
+          />
 
-        <label class="gbs-textarea-field">
-          <span class="gbs-textarea-label">Positive Prompt</span>
-          <textarea v-model="imgForm.prompt" class="gbs-textarea" rows="3" placeholder="Extracted from CLIPTextEncode or enter manually…" />
-        </label>
+          <div class="gbs-comfy-nodes">
+            <div
+              v-for="group in filteredComfyNodeGroups"
+              :key="group.nodeId"
+              class="gbs-comfy-node"
+            >
+              <div class="gbs-comfy-node__head">
+                <div class="gbs-comfy-node__title-row">
+                  <span class="gbs-comfy-node__title">{{ group.title }}</span>
+                  <AyuBadge tone="neutral" variant="soft" mono>{{ group.classType }}</AyuBadge>
+                </div>
+                <span class="gbs-comfy-node__id">#{{ group.nodeId }}</span>
+              </div>
+
+              <div class="gbs-comfy-node__fields">
+                <template v-for="field in group.fields" :key="field.key">
+                  <div v-if="field.valueType === 'boolean'" class="gbs-comfy-field gbs-comfy-field--switch">
+                    <AyuSwitch
+                      v-model="field.boolValue"
+                      :label="field.inputName"
+                    />
+                  </div>
+                  <label v-else-if="field.valueType === 'multiline'" class="gbs-textarea-field gbs-comfy-field--full">
+                    <span class="gbs-textarea-label">{{ field.inputName }}</span>
+                    <textarea
+                      v-model="field.stringValue"
+                      class="gbs-textarea"
+                      rows="4"
+                    />
+                  </label>
+                  <div v-else-if="field.isImageInput" class="gbs-comfy-field gbs-comfy-field--full gbs-comfy-field--image">
+                    <div class="gbs-seed-input">
+                      <AyuInput
+                        v-model="field.stringValue"
+                        :label="field.inputName"
+                        placeholder="e.g. input.png"
+                        mono
+                      />
+                    </div>
+                    <AyuButton
+                      type="button"
+                      size="md"
+                      variant="secondary"
+                      class="gbs-model-refresh-btn"
+                      :loading="uploadingImageKey === field.key"
+                      :disabled="Boolean(uploadingImageKey)"
+                      @click="triggerImageUpload(field)"
+                    >
+                      <AyuIcon name="inbox" size="sm" />
+                      Upload Image
+                    </AyuButton>
+                  </div>
+                  <div v-else-if="field.isSeed" class="gbs-comfy-field gbs-comfy-field--seed">
+                    <div class="gbs-seed-input">
+                      <AyuInput
+                        v-model="field.stringValue"
+                        :label="field.inputName"
+                        inputmode="numeric"
+                        :disabled="Boolean(field.randomSeed)"
+                        :placeholder="field.randomSeed ? 'Random per run' : undefined"
+                        mono
+                      />
+                    </div>
+                    <div class="gbs-seed-toggle">
+                      <AyuSwitch
+                        :model-value="Boolean(field.randomSeed)"
+                        label="Random"
+                        @update:model-value="(v) => { field.randomSeed = v }"
+                      />
+                    </div>
+                  </div>
+                  <div v-else class="gbs-comfy-field">
+                    <AyuInput
+                      v-model="field.stringValue"
+                      :label="field.inputName"
+                      :inputmode="field.valueType === 'number' ? 'numeric' : undefined"
+                      mono
+                    />
+                  </div>
+                </template>
+              </div>
+            </div>
+            <p v-if="!filteredComfyNodeGroups.length" class="gbs-muted-sm">
+              No nodes or input fields match "{{ comfyFieldFilter }}".
+            </p>
+          </div>
+        </template>
+
+        <AyuCallout
+          v-else
+          tone="info"
+          title="No Workflow Loaded"
+        >
+          Import a ComfyUI API-format JSON file to automatically expose every configurable input field across its nodes.
+        </AyuCallout>
       </div>
 
       <template #footer>
@@ -1195,11 +1348,11 @@ async function pingEndpoint() {
             <template v-if="!creatingModuleType && editingBenchmark">
               <AyuButton
                 v-if="editingHasRuns || editingBenchmark.isArchived"
-                variant="secondary"
+                :variant="confirmAction === 'archive' ? 'destructive' : 'secondary'"
                 @click="toggleArchivePreset(editingBenchmark)"
               >
                 <AyuIcon :name="editingBenchmark.isArchived ? 'rotateCcw' : 'inbox'" size="sm" />
-                {{ editingBenchmark.isArchived ? 'Restore' : 'Archive' }}
+                {{ editingBenchmark.isArchived ? 'Restore' : (confirmAction === 'archive' ? 'Confirm Archive' : 'Archive') }}
               </AyuButton>
               <AyuButton
                 v-else
@@ -1207,7 +1360,15 @@ async function pingEndpoint() {
                 @click="removePreset(editingBenchmark)"
               >
                 <AyuIcon name="trash" size="sm" />
-                Remove
+                {{ confirmAction === 'delete' ? 'Confirm Delete' : 'Remove' }}
+              </AyuButton>
+              <AyuButton
+                v-if="confirmAction"
+                size="sm"
+                variant="ghost"
+                @click="resetConfirmAction"
+              >
+                Cancel
               </AyuButton>
               <AyuButton
                 variant="secondary"
@@ -1219,17 +1380,17 @@ async function pingEndpoint() {
             </template>
           </div>
           <div class="gbs-actions">
-            <AyuButton variant="ghost" @click="editorOpen = false">
+            <AyuButton variant="ghost" @click="() => { resetConfirmAction(); editorOpen = false }">
               <AyuIcon name="close" size="sm" />
               Cancel
             </AyuButton>
             <AyuButton
               variant="primary"
-              :disabled="!creatingModuleType && editingBenchmark?.isLocked"
+              :disabled="!creatingModuleType && editingBenchmark?.isLocked && !nameChanged"
               @click="saveBenchmark"
             >
               <AyuIcon name="check" size="sm" />
-              {{ creatingModuleType ? 'Create Benchmark' : 'Save Benchmark' }}
+              {{ creatingModuleType ? 'Create Benchmark' : (editingBenchmark?.isLocked ? 'Save Name' : 'Save Benchmark') }}
             </AyuButton>
           </div>
         </div>
@@ -1270,6 +1431,7 @@ async function pingEndpoint() {
 }
 
 .gbs-model-select-row {
+  grid-column: span 2;
   display: flex;
   align-items: flex-end;
   gap: var(--space-2);
@@ -1304,7 +1466,6 @@ async function pingEndpoint() {
 
 .gbs-row-link:hover {
   color: var(--accent-primary);
-  text-decoration: underline;
 }
 
 .gbs-dialog-footer {
@@ -1347,5 +1508,87 @@ async function pingEndpoint() {
 .gbs-textarea:focus {
   outline: 2px solid var(--accent-secondary);
   outline-offset: -1px;
+}
+
+.gbs-comfy-nodes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-height: 420px;
+  overflow-y: auto;
+  padding-right: var(--space-1);
+}
+
+.gbs-comfy-node {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-control);
+  border: var(--border-width-thin) solid var(--border-default);
+  background-color: var(--bg-panel);
+}
+
+.gbs-comfy-node__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.gbs-comfy-node__title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.gbs-comfy-node__title {
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-strong);
+  font-size: var(--text-body-sm);
+}
+
+.gbs-comfy-node__id {
+  font-family: var(--font-code);
+  font-size: var(--text-code-sm);
+  color: var(--text-muted);
+}
+
+.gbs-comfy-node__fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-2) var(--space-3);
+  align-items: end;
+}
+
+.gbs-comfy-field--full {
+  grid-column: 1 / -1;
+}
+
+.gbs-comfy-field--switch {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+}
+
+.gbs-comfy-field--seed,
+.gbs-comfy-field--image {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+
+.gbs-seed-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.gbs-seed-toggle {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  min-height: 36px;
 }
 </style>

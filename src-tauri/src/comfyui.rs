@@ -369,8 +369,310 @@ pub async fn validate_comfyui_workflows(
         .collect()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComfyOutputAsset {
+    pub filename: String,
+    pub subfolder: String,
+    pub output_type: String,
+}
+
+fn push_asset_if_valid(
+    assets: &mut Vec<ComfyOutputAsset>,
+    item: &serde_json::Value,
+) {
+    let Some(filename) = item
+        .get("filename")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return;
+    };
+    let subfolder = item
+        .get("subfolder")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let output_type = item
+        .get("type")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("output")
+        .to_string();
+
+    let asset = ComfyOutputAsset {
+        filename: filename.to_string(),
+        subfolder,
+        output_type,
+    };
+    if !assets.contains(&asset) {
+        assets.push(asset);
+    }
+}
+
+/// Extracts all downloadable media assets (images, gifs, videos, etc.) from a single
+/// ComfyUI node output object, preserving `subfolder` and `type` (e.g. `output` vs `temp`).
+pub fn extract_output_assets(output: &serde_json::Value) -> Vec<ComfyOutputAsset> {
+    let mut assets = Vec::new();
+    let Some(obj) = output.as_object() else {
+        return assets;
+    };
+
+    for key in ["images", "gifs", "videos", "video"] {
+        if let Some(arr) = obj.get(key).and_then(|v| v.as_array()) {
+            for item in arr {
+                push_asset_if_valid(&mut assets, item);
+            }
+        }
+    }
+
+    // Catch custom save/preview nodes that emit asset arrays under other keys.
+    for (key, val) in obj {
+        if matches!(key.as_str(), "images" | "gifs" | "videos" | "video" | "text") {
+            continue;
+        }
+        if let Some(arr) = val.as_array() {
+            for item in arr {
+                if item.is_object() && item.get("filename").is_some() {
+                    push_asset_if_valid(&mut assets, item);
+                }
+            }
+        }
+    }
+
+    assets
+}
+
+fn guess_image_content_type(filename: &str) -> &'static str {
+    let ext = Path::new(filename)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "tif" | "tiff" => "image/tiff",
+        _ => "application/octet-stream",
+    }
+}
+
+fn build_multipart_image_body(
+    boundary: &str,
+    filename: &str,
+    content_type: &str,
+    bytes: &[u8],
+    overwrite: bool,
+) -> Vec<u8> {
+    let safe_filename = sanitize_asset_filename(filename).replace('"', "_");
+    let mut body = Vec::with_capacity(bytes.len() + 512);
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"type\"\r\n\r\ninput\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"overwrite\"\r\n\r\n{}\r\n",
+            if overwrite { "true" } else { "false" }
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{safe_filename}\"\r\nContent-Type: {content_type}\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    body
+}
+
+/// Formats a non-success ComfyUI `/prompt` HTTP response body into a readable error message,
+/// surfacing `error` and `node_errors` details when present.
+pub fn format_comfyui_prompt_error(status: reqwest::StatusCode, body: &str) -> String {
+    let base = format!("ComfyUI rejected workflow (HTTP {status})");
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return base;
+    }
+
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+        let snippet: String = trimmed.chars().take(500).collect();
+        return format!("{base}: {snippet}");
+    };
+
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(err) = val.get("error") {
+        let msg = err
+            .get("message")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty());
+        let details = err
+            .get("details")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty());
+        match (msg, details) {
+            (Some(m), Some(d)) if d != m => parts.push(format!("{m}: {d}")),
+            (Some(m), _) => parts.push(m.to_string()),
+            (None, Some(d)) => parts.push(d.to_string()),
+            (None, None) => {}
+        }
+    }
+
+    if let Some(node_errors) = val.get("node_errors").and_then(|v| v.as_object()) {
+        for (node_id, node_err) in node_errors {
+            let class_type = node_err
+                .get("class_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Node");
+            if let Some(errors) = node_err.get("errors").and_then(|v| v.as_array()) {
+                for e in errors {
+                    let msg = e
+                        .get("message")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Validation error");
+                    let details = e
+                        .get("details")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty());
+                    if let Some(d) = details {
+                        parts.push(format!("Node #{node_id} ({class_type}): {msg} — {d}"));
+                    } else {
+                        parts.push(format!("Node #{node_id} ({class_type}): {msg}"));
+                    }
+                }
+            }
+        }
+    }
+
+    if parts.is_empty() {
+        let snippet: String = trimmed.chars().take(500).collect();
+        format!("{base}: {snippet}")
+    } else {
+        format!("{base}: {}", parts.join("; "))
+    }
+}
+
+/// Uploads an input image to ComfyUI's `POST /upload/image` endpoint and returns the
+/// filename (including subfolder if returned) to reference in a `LoadImage` node.
+pub async fn upload_comfyui_image(
+    base_url: &str,
+    filename: &str,
+    bytes: &[u8],
+) -> Result<String, String> {
+    validate_local_endpoint(base_url)?;
+    let trimmed = base_url.trim_end_matches('/');
+    let boundary = format!("----TachBoundary{}", Uuid::new_v4().simple());
+    let content_type = guess_image_content_type(filename);
+    let body = build_multipart_image_body(&boundary, filename, content_type, bytes, true);
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let resp = client
+        .post(format!("{trimmed}/upload/image"))
+        .header(
+            reqwest::header::CONTENT_TYPE,
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(body)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to upload image to ComfyUI: {e}"))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        let snippet: String = text.trim().chars().take(300).collect();
+        return Err(if snippet.is_empty() {
+            format!("ComfyUI rejected image upload (HTTP {status})")
+        } else {
+            format!("ComfyUI rejected image upload (HTTP {status}): {snippet}")
+        });
+    }
+
+    let json: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("Invalid /upload/image response JSON: {e}"))?;
+    let name = json
+        .get("name")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| "ComfyUI /upload/image response missing filename".to_string())?;
+    let subfolder = json
+        .get("subfolder")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim_matches(['/', '\\']);
+    if subfolder.is_empty() {
+        Ok(name.to_string())
+    } else {
+        Ok(format!("{subfolder}/{name}"))
+    }
+}
+
+/// Ensures any cached local copies of `LoadImage` input images referenced in the workflow
+/// are uploaded to ComfyUI before submitting the prompt.
+async fn ensure_workflow_input_images_uploaded(
+    base_url: &str,
+    workflow_val: &serde_json::Value,
+    artifacts_dir: &Path,
+) {
+    let inputs_dir = artifacts_dir.join("comfyui_inputs");
+    if !inputs_dir.is_dir() {
+        return;
+    }
+    let Some(nodes) = workflow_val.as_object() else {
+        return;
+    };
+    let mut seen: Vec<String> = Vec::new();
+    for node in nodes.values() {
+        let class_type = node
+            .get("class_type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if !class_type.contains("LoadImage") {
+            continue;
+        }
+        let Some(image_name) = node
+            .pointer("/inputs/image")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+        else {
+            continue;
+        };
+        if seen.contains(&image_name.to_string()) {
+            continue;
+        }
+        seen.push(image_name.to_string());
+        let safe_name = sanitize_asset_filename(image_name);
+        let local_path = inputs_dir.join(&safe_name);
+        if let Ok(bytes) = std::fs::read(&local_path) {
+            let _ = upload_comfyui_image(base_url, &safe_name, &bytes).await;
+        }
+    }
+}
+
+fn sanitize_asset_filename(filename: &str) -> String {
+    Path::new(filename)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("asset.bin")
+        .to_string()
+}
+
 /// Submits a ComfyUI workflow, tracks execution over WebSocket with 300s GET /history fallback,
-/// and saves rendered PNG artifacts locally.
+/// and downloads all generated image/video artifacts locally (both save and preview nodes).
 #[allow(clippy::too_many_arguments)]
 pub async fn run_comfyui_iteration<F>(
     run_id: &str,
@@ -405,6 +707,8 @@ where
         .map_err(|e| e.to_string())?;
 
     let started = Instant::now();
+    ensure_workflow_input_images_uploaded(trimmed, &workflow_val, artifacts_dir).await;
+
     let submit_resp = client
         .post(format!("{trimmed}/prompt"))
         .json(&json!({ "prompt": workflow_val, "client_id": client_id }))
@@ -413,10 +717,9 @@ where
         .map_err(|e| format!("Failed to submit ComfyUI prompt: {e}"))?;
 
     if !submit_resp.status().is_success() {
-        return Err(format!(
-            "ComfyUI rejected workflow (HTTP {})",
-            submit_resp.status()
-        ));
+        let status = submit_resp.status();
+        let body_text = submit_resp.text().await.unwrap_or_default();
+        return Err(format_comfyui_prompt_error(status, &body_text));
     }
     let submit_body: serde_json::Value = submit_resp.json().await.map_err(|e| e.to_string())?;
     let prompt_id = submit_body
@@ -440,7 +743,7 @@ where
     let ws_url = format!("{ws_scheme}://{ws_host}{ws_port}/ws?clientId={client_id}");
 
     let mut completed = false;
-    let mut output_filename: Option<String> = None;
+    let mut output_assets: Vec<ComfyOutputAsset> = Vec::new();
 
     if let Ok((mut ws_stream, _)) = connect_async(&ws_url).await {
         while let Some(msg) = ws_stream.next().await {
@@ -453,6 +756,13 @@ where
             if let Ok(text) = tungstenite_msg.into_text() {
                 if let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) {
                     let msg_type = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                    let msg_prompt_id = val.pointer("/data/prompt_id").and_then(|v| v.as_str());
+                    if let Some(pid) = msg_prompt_id {
+                        if pid != prompt_id {
+                            continue;
+                        }
+                    }
+
                     match msg_type {
                         "progress" => {
                             let cur = val
@@ -466,12 +776,21 @@ where
                             on_progress(cur, max);
                         }
                         "executed" => {
-                            if let Some(fname) = val
-                                .pointer("/data/output/images/0/filename")
-                                .and_then(|v| v.as_str())
-                            {
-                                output_filename = Some(fname.to_string());
+                            if let Some(output) = val.pointer("/data/output") {
+                                for asset in extract_output_assets(output) {
+                                    if !output_assets.contains(&asset) {
+                                        output_assets.push(asset);
+                                    }
+                                }
                             }
+                        }
+                        "executing" => {
+                            if val.pointer("/data/node").is_some_and(|v| v.is_null()) {
+                                completed = true;
+                                break;
+                            }
+                        }
+                        "execution_success" => {
                             completed = true;
                             break;
                         }
@@ -490,8 +809,9 @@ where
     }
 
     // PRD §9.2 fallback polling loop against GET /history/{prompt_id} for up to 300 seconds
-    if !completed {
-        let poll_deadline = Instant::now() + Duration::from_secs(300);
+    // Also fetch history if WS completed without capturing media assets (e.g. cached nodes).
+    if !completed || output_assets.is_empty() {
+        let poll_deadline = Instant::now() + Duration::from_secs(if completed { 5 } else { 300 });
         while Instant::now() < poll_deadline {
             if abort_flag.load(Ordering::Relaxed) {
                 return Err("Run aborted during ComfyUI history polling.".to_string());
@@ -501,11 +821,10 @@ where
                     if let Some(entry) = hist.get(&prompt_id) {
                         if let Some(outputs) = entry.get("outputs").and_then(|v| v.as_object()) {
                             for (_node, out) in outputs {
-                                if let Some(fname) =
-                                    out.pointer("/images/0/filename").and_then(|v| v.as_str())
-                                {
-                                    output_filename = Some(fname.to_string());
-                                    break;
+                                for asset in extract_output_assets(out) {
+                                    if !output_assets.contains(&asset) {
+                                        output_assets.push(asset);
+                                    }
                                 }
                             }
                         }
@@ -523,15 +842,36 @@ where
     }
 
     let mut artifact_path = None;
-    if let Some(fname) = output_filename {
-        let view_url = format!("{trimmed}/view?filename={fname}");
-        if let Ok(img_resp) = client.get(&view_url).send().await {
-            if let Ok(bytes) = img_resp.bytes().await {
-                let run_dir = artifacts_dir.join(run_id);
-                if std::fs::create_dir_all(&run_dir).is_ok() {
-                    let target = run_dir.join(&fname);
-                    if std::fs::write(&target, &bytes).is_ok() {
-                        artifact_path = Some(target.to_string_lossy().to_string());
+    if !output_assets.is_empty() {
+        let run_dir = artifacts_dir.join(run_id);
+        if std::fs::create_dir_all(&run_dir).is_ok() {
+            let view_base = format!("{trimmed}/view");
+            for asset in &output_assets {
+                let query = [
+                    ("filename", asset.filename.as_str()),
+                    ("subfolder", asset.subfolder.as_str()),
+                    ("type", asset.output_type.as_str()),
+                ];
+                if let Ok(resp) = client.get(&view_base).query(&query).send().await {
+                    if resp.status().is_success() {
+                        if let Ok(bytes) = resp.bytes().await {
+                            let safe_name = sanitize_asset_filename(&asset.filename);
+                            let mut target = run_dir.join(&safe_name);
+                            if target.exists() {
+                                let stem = Path::new(&safe_name)
+                                    .file_stem()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or("asset");
+                                let ext = Path::new(&safe_name)
+                                    .extension()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or("bin");
+                                target = run_dir.join(format!("{stem}-{}.{ext}", &asset.output_type));
+                            }
+                            if std::fs::write(&target, &bytes).is_ok() && artifact_path.is_none() {
+                                artifact_path = Some(target.to_string_lossy().to_string());
+                            }
+                        }
                     }
                 }
             }
@@ -620,5 +960,85 @@ mod tests {
         let bad_node = validate_workflow_against_object_info("p4", &missing_node_wf, &info);
         assert_eq!(bad_node.status, "missing_nodes");
         assert_eq!(bad_node.missing_nodes, vec!["UnknownCustomNode"]);
+    }
+
+    #[test]
+    fn extracts_image_and_video_assets_from_save_and_preview_nodes() {
+        let preview_image = json!({
+            "images": [
+                { "filename": "ComfyUI_temp_00001_.png", "subfolder": "", "type": "temp" }
+            ]
+        });
+        let assets = extract_output_assets(&preview_image);
+        assert_eq!(
+            assets,
+            vec![ComfyOutputAsset {
+                filename: "ComfyUI_temp_00001_.png".into(),
+                subfolder: "".into(),
+                output_type: "temp".into(),
+            }]
+        );
+
+        let video_and_custom = json!({
+            "gifs": [
+                { "filename": "clip_00001.mp4", "subfolder": "videos", "type": "output" }
+            ],
+            "videos": [
+                { "filename": "preview_00001.webm", "subfolder": "", "type": "temp" }
+            ],
+            "custom_media": [
+                { "filename": "frame.webp", "subfolder": "sub" }
+            ],
+            "text": ["ignored preview text"]
+        });
+        let multi = extract_output_assets(&video_and_custom);
+        assert_eq!(multi.len(), 3);
+        assert!(multi.iter().any(|a| a.filename == "clip_00001.mp4" && a.subfolder == "videos" && a.output_type == "output"));
+        assert!(multi.iter().any(|a| a.filename == "preview_00001.webm" && a.output_type == "temp"));
+        assert!(multi.iter().any(|a| a.filename == "frame.webp" && a.subfolder == "sub" && a.output_type == "output"));
+    }
+
+    #[test]
+    fn formats_comfyui_prompt_error_with_node_errors() {
+        let body = json!({
+            "error": {
+                "type": "prompt_outputs_failed_validation",
+                "message": "Prompt outputs failed validation",
+                "details": ""
+            },
+            "node_errors": {
+                "119": {
+                    "class_type": "ImageScaleToTotalPixels",
+                    "errors": [
+                        {
+                            "message": "Required input is missing",
+                            "details": "image"
+                        }
+                    ]
+                }
+            }
+        })
+        .to_string();
+        let msg = format_comfyui_prompt_error(reqwest::StatusCode::BAD_REQUEST, &body);
+        assert!(msg.contains("HTTP 400 Bad Request"));
+        assert!(msg.contains("Prompt outputs failed validation"));
+        assert!(msg.contains("Node #119 (ImageScaleToTotalPixels)"));
+        assert!(msg.contains("Required input is missing"));
+        assert!(msg.contains("image"));
+    }
+
+    #[test]
+    fn builds_multipart_image_upload_body() {
+        let body = build_multipart_image_body("BOUNDARY123", "dir/queen.png", "image/png", b"PNGDATA", true);
+        let text = String::from_utf8_lossy(&body);
+        assert!(text.contains("--BOUNDARY123"));
+        assert!(text.contains("name=\"type\""));
+        assert!(text.contains("input"));
+        assert!(text.contains("name=\"overwrite\""));
+        assert!(text.contains("true"));
+        assert!(text.contains("filename=\"queen.png\""));
+        assert!(text.contains("Content-Type: image/png"));
+        assert!(text.contains("PNGDATA"));
+        assert!(text.contains("--BOUNDARY123--"));
     }
 }

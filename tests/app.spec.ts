@@ -6,6 +6,13 @@ import App from '@/App.vue'
 import ImageDiffSlider from '@/components/ImageDiffSlider.vue'
 import { setActiveView, useBenchStore } from '@/composables/useBenchStore'
 import { bridge } from '@/services/tauriBridge'
+import {
+  applyComfyFieldEdits,
+  isSeedFieldName,
+  parseComfyWorkflowNodes,
+  presetHasRandomSeeds,
+  summarizeComfyWorkflow,
+} from '@/utils/comfyWorkflow'
 
 enableAutoUnmount(afterEach)
 
@@ -372,38 +379,50 @@ describe('Tach UI & Design System Contracts', () => {
     const wrapper = mount(App, { attachTo: document.body })
     await flushPromises()
 
-    const suiteBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().includes('Benchmarks'))
-    await suiteBtn!.trigger('click')
+    const store = useBenchStore()
+    const createdLlm = await store.createPreset(
+      'llm',
+      'Code Gen Test',
+      JSON.stringify({ modelName: 'gemma-4-26b-a4b-moe', endpointType: 'ollama', numCtx: 4096, targetInputTokens: 400, maxTokens: 768, prompt: 'Test' })
+    )
     await flushPromises()
 
-    // gemma-4-26b-a4b-moe is not in mocked Ollama models -> flagged as Missing model with destructive Pull and no Run button
-    expect(wrapper.text()).toContain('Missing model')
-    const codeGenRow = wrapper.findAll('tr').find((tr) => tr.text().includes('Code Gen'))
-    expect(codeGenRow).toBeTruthy()
-    const pullBtn = codeGenRow!.findAll('button').find((b) => b.text().trim() === 'Pull')
-    expect(pullBtn).toBeTruthy()
-    expect(pullBtn!.classes()).toContain('ayu-btn--destructive')
-    expect(codeGenRow!.findAll('button').find((b) => b.text().trim() === 'Run')).toBeUndefined()
-    await pullBtn!.trigger('click')
-    await flushPromises()
-    expect(pullSpy).toHaveBeenCalledTimes(1)
+    try {
+      const suiteBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().includes('Benchmarks'))
+      await suiteBtn!.trigger('click')
+      await flushPromises()
 
-    // Open Configure dialog by clicking the row name (Configure/Archive/Remove buttons are hidden outside)
-    expect(codeGenRow!.findAll('button').find((b) => b.text().trim() === 'Configure')).toBeUndefined()
-    await codeGenRow!.trigger('click')
-    await flushPromises()
+      // gemma-4-26b-a4b-moe is not in mocked Ollama models -> flagged as Missing model with destructive Pull and no Run button
+      expect(wrapper.text()).toContain('Missing model')
+      const codeGenRow = wrapper.findAll('tr').find((tr) => tr.text().includes('Code Gen Test'))
+      expect(codeGenRow).toBeTruthy()
+      const pullBtn = codeGenRow!.findAll('button').find((b) => b.text().trim() === 'Pull')
+      expect(pullBtn).toBeTruthy()
+      expect(pullBtn!.classes()).toContain('ayu-btn--destructive')
+      expect(codeGenRow!.findAll('button').find((b) => b.text().trim() === 'Run')).toBeUndefined()
+      await pullBtn!.trigger('click')
+      await flushPromises()
+      expect(pullSpy).toHaveBeenCalledTimes(1)
 
-    // Verify Built-in Prompts sits inside the Prompt field directly above the textarea
-    const textarea = document.body.querySelector('#llm-prompt-textarea')
-    expect(textarea).toBeTruthy()
-    const promptContainer = textarea!.parentElement
-    expect(promptContainer?.textContent).toContain('Built-in Prompts')
-    expect(promptContainer?.textContent).toContain('Short QA')
+      // Open Configure dialog by clicking the row name (Configure/Archive/Remove buttons are hidden outside)
+      expect(codeGenRow!.findAll('button').find((b) => b.text().trim() === 'Configure')).toBeUndefined()
+      await codeGenRow!.trigger('click')
+      await flushPromises()
 
-    // Verify missing model callout and Ollama dropdown exist in dialog
-    expect(document.body.textContent).toContain('Model not installed in Ollama')
-    const comboboxes = Array.from(document.body.querySelectorAll('[role="combobox"]'))
-    expect(comboboxes.length).toBeGreaterThanOrEqual(2)
+      // Verify Built-in Prompts sits inside the Prompt field directly above the textarea
+      const textarea = document.body.querySelector('#llm-prompt-textarea')
+      expect(textarea).toBeTruthy()
+      const promptContainer = textarea!.parentElement
+      expect(promptContainer?.textContent).toContain('Built-in Prompts')
+      expect(promptContainer?.textContent).toContain('Short QA')
+
+      // Verify missing model callout and Ollama dropdown exist in dialog
+      expect(document.body.textContent).toContain('Model not installed in Ollama')
+      const comboboxes = Array.from(document.body.querySelectorAll('[role="combobox"]'))
+      expect(comboboxes.length).toBeGreaterThanOrEqual(2)
+    } finally {
+      await store.deletePreset(createdLlm.id)
+    }
   })
 
   it('flags ComfyUI benchmarks with missing models returned from validation API', async () => {
@@ -437,20 +456,132 @@ describe('Tach UI & Design System Contracts', () => {
     const wrapper = mount(App)
     await flushPromises()
 
-    const suiteBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().includes('Benchmarks'))
-    await suiteBtn!.trigger('click')
+    const store = useBenchStore()
+    const createdImg = await store.createPreset(
+      'comfyui',
+      'Comfy Validation Test',
+      JSON.stringify({
+        workflowJson: JSON.stringify({
+          '4': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: 'zimage_turbo.safetensors' } },
+        }),
+      })
+    )
     await flushPromises()
 
-    const imgTab = wrapper.findAll('[role="tab"]').find((el) => el.text().includes('Image (ComfyUI)'))
-    await imgTab!.trigger('click')
-    await flushPromises()
+    try {
+      const suiteBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().includes('Benchmarks'))
+      await suiteBtn!.trigger('click')
+      await flushPromises()
 
-    expect(wrapper.text()).toContain('Missing 1 model(s)')
-    expect(wrapper.text()).toContain('Validate Models')
+      const imgTab = wrapper.findAll('[role="tab"]').find((el) => el.text().includes('Image (ComfyUI)'))
+      await imgTab!.trigger('click')
+      await flushPromises()
+
+      expect(wrapper.text()).toContain('Missing 1 model(s)')
+      expect(wrapper.text()).toContain('Validate Models')
+    } finally {
+      await store.deletePreset(createdImg.id)
+    }
   })
 
-  it('moves Archive/Remove into modal, shows Archive only for benchmarks with runs, and hides Run when model is missing', async () => {
+  it('exposes dynamic ComfyUI workflow inputs grouped by node and writes edits back to JSON', () => {
+    const kreaSample = JSON.stringify({
+      '49': {
+        class_type: 'ResolutionSelector',
+        _meta: { title: 'Resolution Selector' },
+        inputs: {
+          aspect_ratio: '2:3 (Portrait Photo)',
+          megapixels: 1,
+          multiple: 8,
+        },
+      },
+      '30:3': {
+        class_type: 'KSampler',
+        _meta: { title: 'KSampler' },
+        inputs: {
+          seed: 810905377228938,
+          steps: 8,
+          cfg: 1,
+          sampler_name: 'euler',
+          model: ['30:22', 0],
+        },
+      },
+      '30:19': {
+        class_type: 'PrimitiveStringMultiline',
+        _meta: { title: 'Text String (User Prompt)' },
+        inputs: {
+          value: 'A surreal digital illustration showing a human hand holding a martini glass.',
+        },
+      },
+      '30:23': {
+        class_type: 'PrimitiveBoolean',
+        _meta: { title: 'Boolean (Enable LoRA?)' },
+        inputs: { value: false },
+      },
+      '51': {
+        class_type: 'PreviewImage',
+        _meta: { title: 'Preview Image' },
+        inputs: { images: ['30:8', 0] },
+      },
+    })
+
+    const groups = parseComfyWorkflowNodes(kreaSample)
+    // Node 51 only has a link input, so it should be skipped.
+    expect(groups.map((g) => g.nodeId)).toEqual(['49', '30:3', '30:19', '30:23'])
+
+    const ksampler = groups.find((g) => g.nodeId === '30:3')!
+    // Link input `model` should be excluded; scalar inputs exposed.
+    expect(ksampler.fields.map((f) => f.inputName)).toEqual(['seed', 'steps', 'cfg', 'sampler_name'])
+    ksampler.fields.find((f) => f.inputName === 'steps')!.stringValue = '12'
+
+    const loraToggle = groups.find((g) => g.nodeId === '30:23')!
+    expect(loraToggle.fields[0]!.valueType).toBe('boolean')
+    loraToggle.fields[0]!.boolValue = true
+
+    const updatedJson = applyComfyFieldEdits(kreaSample, groups)
+    const parsed = JSON.parse(updatedJson)
+    expect(parsed['30:3'].inputs.steps).toBe(12)
+    expect(parsed['30:3'].inputs.model).toEqual(['30:22', 0])
+    expect(parsed['30:23'].inputs.value).toBe(true)
+
+    const summary = summarizeComfyWorkflow(updatedJson)
+    expect(summary.resolution).toBe('2:3 · 1MP')
+    expect(summary.steps).toBe(12)
+    expect(summary.sampler).toBe('euler')
+    expect(summary.seed).toBe(810905377228938)
+    expect(summary.prompt).toContain('martini glass')
+  })
+
+  it('moves Archive/Remove into modal and supports Duplicate, Archive, and Restore', async () => {
     const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+
+    const store = useBenchStore()
+    const createdLlm = await store.createPreset(
+      'llm',
+      'Short QA Test',
+      JSON.stringify({ modelName: 'test-model', endpointType: 'ollama', numCtx: 2048, targetInputTokens: 100, maxTokens: 256, prompt: 'Test' })
+    )
+    // Mark as archived-eligible by giving it a simulated run in store.runs
+    store.runs.push({
+      id: 'run-lock-fixture',
+      profileId: store.activeProfileId || 'p1',
+      presetId: createdLlm.id,
+      profileLabel: 'Test',
+      presetName: createdLlm.presetName,
+      moduleType: 'llm',
+      status: 'completed',
+      isWarmup: false,
+      iterationIndex: 1,
+      startedAtUtc: '2026-12-27T20:00:00.000Z',
+      endedAtUtc: '2026-12-27T20:00:01.000Z',
+      primaryMetricLabel: 'tok/s',
+      primaryMetricValue: 50,
+      efficiencyLabel: 'tok/s/W',
+      efficiencyValue: 0.2,
+      cvPct: 1.0,
+      errorMessage: null,
+    })
     await flushPromises()
 
     const suiteBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().includes('Benchmarks'))
@@ -496,12 +627,20 @@ describe('Tach UI & Design System Contracts', () => {
     )
     expect(removeModalBtn).toBeTruthy()
     expect(archiveModalBtnForUnused).toBeUndefined()
+    // First click requires confirmation
     removeModalBtn!.click()
+    await flushPromises()
+    const confirmRemoveBtn = Array.from(document.body.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Confirm Delete'
+    )
+    expect(confirmRemoveBtn).toBeTruthy()
+    expect(wrapper.findAll('tr').find((tr) => tr.text().includes('Custom Test LLM'))).toBeTruthy()
+    confirmRemoveBtn!.click()
     await flushPromises()
     expect(wrapper.findAll('tr').find((tr) => tr.text().includes('Custom Test LLM'))).toBeUndefined()
 
-    // Open modal for locked benchmark with runs -> shows Archive and Duplicate, NOT Remove
-    const shortQaRow = wrapper.findAll('tr').find((tr) => tr.text().includes('Short QA'))
+    // Open modal for benchmark with runs -> shows Archive and Duplicate, NOT Remove
+    const shortQaRow = wrapper.findAll('tr').find((tr) => tr.text().includes('Short QA Test'))
     expect(shortQaRow).toBeTruthy()
     await shortQaRow!.trigger('click')
     await flushPromises()
@@ -511,17 +650,23 @@ describe('Tach UI & Design System Contracts', () => {
     expect(duplicateModalBtn).toBeTruthy()
     duplicateModalBtn!.click()
     await flushPromises()
-    expect(wrapper.findAll('tr').find((tr) => tr.text().includes('Short QA — Baseline Latency (Copy)'))).toBeTruthy()
-    // Duplicated copy opens unlocked, showing Remove instead of Archive
+    expect(wrapper.findAll('tr').find((tr) => tr.text().includes('Short QA Test (Copy)'))).toBeTruthy()
+    // Duplicated copy opens unlocked, showing Remove instead of Archive (two-click confirm)
     const copyRemoveBtn = Array.from(document.body.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === 'Remove'
     )
     expect(copyRemoveBtn).toBeTruthy()
     copyRemoveBtn!.click()
     await flushPromises()
+    const confirmCopyRemoveBtn = Array.from(document.body.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Confirm Delete'
+    )
+    expect(confirmCopyRemoveBtn).toBeTruthy()
+    confirmCopyRemoveBtn!.click()
+    await flushPromises()
     expect(wrapper.findAll('tr').find((tr) => tr.text().includes('(Copy)'))).toBeUndefined()
 
-    // Re-open locked benchmark -> Archive it
+    // Re-open benchmark with runs -> Archive it (two-click confirm)
     await shortQaRow!.trigger('click')
     await flushPromises()
     const archiveModalBtn = Array.from(document.body.querySelectorAll('button')).find(
@@ -534,14 +679,21 @@ describe('Tach UI & Design System Contracts', () => {
     expect(removeModalBtnForLocked).toBeUndefined()
     archiveModalBtn!.click()
     await flushPromises()
-    expect(wrapper.findAll('tr').find((tr) => tr.text().includes('Short QA'))).toBeUndefined()
+    const confirmArchiveBtn = Array.from(document.body.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Confirm Archive'
+    )
+    expect(confirmArchiveBtn).toBeTruthy()
+    expect(wrapper.findAll('tr').find((tr) => tr.text().includes('Short QA Test'))).toBeTruthy()
+    confirmArchiveBtn!.click()
+    await flushPromises()
+    expect(wrapper.findAll('tr').find((tr) => tr.text().includes('Short QA Test'))).toBeUndefined()
     expect(wrapper.text()).toContain('Show archived (1)')
 
     // Verify it is hidden in Run view
     const runBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().trim().startsWith('Run'))
     await runBtn!.trigger('click')
     await flushPromises()
-    expect(wrapper.findAll('tr').find((tr) => tr.text().includes('Short QA'))).toBeUndefined()
+    expect(wrapper.findAll('tr').find((tr) => tr.text().includes('Short QA Test'))).toBeUndefined()
 
     // Go back to Benchmarks, toggle Show archived, open modal and restore
     await suiteBtn!.trigger('click')
@@ -549,7 +701,7 @@ describe('Tach UI & Design System Contracts', () => {
     const showArchivedSwitch = wrapper.find('[role="switch"]')
     await showArchivedSwitch.trigger('click')
     await flushPromises()
-    const archivedRow = wrapper.findAll('tr').find((tr) => tr.text().includes('Short QA'))
+    const archivedRow = wrapper.findAll('tr').find((tr) => tr.text().includes('Short QA Test'))
     expect(archivedRow).toBeTruthy()
     expect(archivedRow!.text()).toContain('Archived')
 
@@ -561,7 +713,11 @@ describe('Tach UI & Design System Contracts', () => {
     expect(restoreModalBtn).toBeTruthy()
     restoreModalBtn!.click()
     await flushPromises()
-    expect(wrapper.findAll('tr').find((tr) => tr.text().includes('Short QA'))).toBeTruthy()
+    expect(wrapper.findAll('tr').find((tr) => tr.text().includes('Short QA Test'))).toBeTruthy()
+
+    // Clean up fixture
+    store.runs = store.runs.filter((r) => r.id !== 'run-lock-fixture')
+    await store.deletePreset(createdLlm.id)
   })
 
   it('deletes a recorded run from the Run Detail drawer in History', async () => {
@@ -600,6 +756,14 @@ describe('Tach UI & Design System Contracts', () => {
     deleteBtn!.click()
     await flushPromises()
 
+    const confirmDeleteBtn = Array.from(document.body.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Confirm Delete'
+    )
+    expect(confirmDeleteBtn).toBeTruthy()
+    confirmDeleteBtn!.click()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Results & Run History')
     expect(wrapper.findAll('tr').find((tr) => tr.text().includes('GAME-POE2-4K'))).toBeUndefined()
   })
 
@@ -651,23 +815,25 @@ describe('Tach UI & Design System Contracts', () => {
 
     const sha256 = 'c000129d5ff7782ce77081f59e079c8ad8ba03a3ad1cab1114c504b5f233e923'
     vi.spyOn(bridge, 'listRuns').mockImplementation(async () => [...recordedRuns])
-    vi.spyOn(bridge, 'getRunDetail').mockImplementation(async (id) => ({
-      run: {
-        id,
-        profileId: store.activeProfileId,
-        presetId: 'LLM-Short-QA',
-        status: 'completed',
-        isWarmup: false,
-        iterationIndex: 1,
-        startedAtUtc: '2026-12-27T21:02:00.000Z',
-        endedAtUtc: '2026-12-27T21:02:01.000Z',
-        idlePowerW: 34,
-        idleTempC: 41.2,
-        errorMessage: null,
-      },
-      profile: store.activeProfile!,
-      preset: store.presets.find((p) => p.id === 'LLM-Short-QA')!,
-      llmSamples: [{
+    vi.spyOn(bridge, 'getRunDetail').mockImplementation(async (id) => {
+      const preset = store.presets.find((p) => p.moduleType === 'llm')!
+      return {
+        run: {
+          id,
+          profileId: store.activeProfileId,
+          presetId: preset.id,
+          status: 'completed',
+          isWarmup: false,
+          iterationIndex: 1,
+          startedAtUtc: '2026-12-27T21:02:00.000Z',
+          endedAtUtc: '2026-12-27T21:02:01.000Z',
+          idlePowerW: 34,
+          idleTempC: 41.2,
+          errorMessage: null,
+        },
+        profile: store.activeProfile!,
+        preset,
+        llmSamples: [{
         id: 1,
         runId: id,
         endpointType: 'ollama',
@@ -690,7 +856,8 @@ describe('Tach UI & Design System Contracts', () => {
       comfyuiSamples: [],
       gamingCaptures: [],
       telemetrySamples: [],
-    }))
+      }
+    })
 
     vi.spyOn(bridge, 'startRun').mockImplementation(async (profileId, presetId, dryRun) => {
       expect(dryRun).toBe(false)
@@ -764,19 +931,24 @@ describe('Tach UI & Design System Contracts', () => {
       await flushPromises()
     }
 
+    // Create two LLM presets for this test (no default LLM presets are seeded).
+    const firstPreset = await store.createPreset('llm', 'Queue First LLM', JSON.stringify({ modelName: 'test-model', endpointType: 'ollama' }))
+    const secondPreset = await store.createPreset('llm', 'Queue Second LLM', JSON.stringify({ modelName: 'test-model', endpointType: 'ollama' }))
+    await flushPromises()
+
     // Start queue of 2 benchmarks directly (as RunMonitorView's Start Run does with multi-select)
-    store.selectedPresetId = 'LLM-Short-QA'
+    store.selectedPresetId = firstPreset.id
     const runNavBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().trim().startsWith('Run'))
     await runNavBtn!.trigger('click')
     await flushPromises()
 
-    await store.startRunQueue(store.activeProfileId, ['LLM-Short-QA', 'LLM-Code-Gen'], false)
+    await store.startRunQueue(store.activeProfileId, [firstPreset.id, secondPreset.id], false)
     store.tokenOutputBuffer = '- **Memory Bandwidth Bottleneck**: During decoding, the model reads weights from VRAM.'
     await flushPromises()
 
     // Active run view shows live step count, live metrics, and live output text
-    expect(startedIds).toEqual(['LLM-Short-QA'])
-    expect(store.runQueue).toEqual(['LLM-Code-Gen'])
+    expect(startedIds).toEqual([firstPreset.id])
+    expect(store.runQueue).toEqual([secondPreset.id])
     expect(wrapper.text()).toContain('Live Output')
     expect(wrapper.text()).toContain('Step 12/64')
     expect(wrapper.text()).toContain('84.8 tok/s')
@@ -785,11 +957,11 @@ describe('Tach UI & Design System Contracts', () => {
 
     // Populate completed run and verify Results view + Detail drawer
     recordedRuns.push({
-      id: 'run-LLM-Short-QA',
+      id: `run-${firstPreset.id}`,
       profileId: store.activeProfileId,
       profileLabel: store.activeProfile!.label,
-      presetId: 'LLM-Short-QA',
-      presetName: 'Short QA — Baseline Latency',
+      presetId: firstPreset.id,
+      presetName: firstPreset.presetName,
       moduleType: 'llm',
       status: 'completed',
       isWarmup: false,
@@ -816,15 +988,66 @@ describe('Tach UI & Design System Contracts', () => {
     expect(wrapper.text()).toContain('Results & Run History')
     expect(wrapper.text()).toContain('84.82 tok/s')
 
-    const resultRow = wrapper.findAll('tr').find((tr) => tr.text().includes('LLM-Short-QA'))
+    const resultRow = wrapper.findAll('tr').find((tr) => tr.text().includes(firstPreset.id))
     expect(resultRow).toBeTruthy()
     await resultRow!.trigger('click')
     await flushPromises()
 
     const bodyText = document.body.textContent ?? ''
-    expect(bodyText).toContain('LLM-Short-QA — Run Detail')
-    expect(bodyText).toContain('CUDA · Q4_K_M')
-    expect(bodyText).toContain('51.1 ms / 13.5 ms')
-    expect(bodyText).toContain('c000129d5ff7782c')
+    expect(bodyText).toContain('Back to history')
+    expect(bodyText).toContain(firstPreset.id)
+    expect(bodyText).toContain('CUDA')
+    expect(bodyText).toContain('Q4_K_M')
+    expect(bodyText).toContain('51.1 ms')
+    expect(bodyText).toContain('13.5 ms')
+    expect(bodyText).not.toContain('PSU')
+    expect(bodyText).not.toContain('Cooling')
+    expect(bodyText).not.toContain('Chipset')
+
+    // Output hash is replaced by Preview link that opens modal with full details
+    expect(bodyText).toContain('Preview')
+    const previewBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button.preview-link')).find(
+      (b) => b.textContent?.trim() === 'Preview'
+    )
+    expect(previewBtn).toBeTruthy()
+    previewBtn!.click()
+    await flushPromises()
+    expect(document.body.textContent ?? '').toContain('c000129d5ff7782c')
+
+    await store.deletePreset(firstPreset.id)
+    await store.deletePreset(secondPreset.id)
+  })
+
+  it('detects seed field variations, enables randomSeed by default on import, and renames presets', async () => {
+    expect(isSeedFieldName('seed')).toBe(true)
+    expect(isSeedFieldName('noise_seed')).toBe(true)
+    expect(isSeedFieldName('RandomSeed')).toBe(true)
+    expect(isSeedFieldName('rng-seed')).toBe(true)
+    expect(isSeedFieldName('steps')).toBe(false)
+
+    const wf = JSON.stringify({
+      '3': { class_type: 'KSampler', inputs: { seed: 42, steps: 20, noise_seed: 99 } },
+    })
+    const importedGroups = parseComfyWorkflowNodes(wf, { defaultRandomSeeds: true })
+    const fields = importedGroups[0]!.fields
+    expect(fields.find((f) => f.inputName === 'seed')?.randomSeed).toBe(true)
+    expect(fields.find((f) => f.inputName === 'noise_seed')?.randomSeed).toBe(true)
+    expect(fields.find((f) => f.inputName === 'steps')?.isSeed).toBe(false)
+
+    const loadedGroups = parseComfyWorkflowNodes(wf, { randomSeeds: ['3::noise_seed'] })
+    const loadedFields = loadedGroups[0]!.fields
+    expect(loadedFields.find((f) => f.inputName === 'seed')?.randomSeed).toBe(false)
+    expect(loadedFields.find((f) => f.inputName === 'noise_seed')?.randomSeed).toBe(true)
+
+    expect(presetHasRandomSeeds('{"randomSeeds":[]}')).toBe(false)
+    expect(presetHasRandomSeeds('{}')).toBe(false)
+    expect(presetHasRandomSeeds('{"randomSeeds":["3::noise_seed"]}')).toBe(true)
+
+    const store = useBenchStore()
+    const created = await store.createPreset('llm', 'Original Name', '{"modelName":"m"}')
+    const renamed = await store.renamePreset(created.id, 'Renamed Benchmark')
+    expect(renamed.presetName).toBe('Renamed Benchmark')
+    expect(store.presets.find((p) => p.id === created.id)?.presetName).toBe('Renamed Benchmark')
+    await store.deletePreset(created.id)
   })
 })

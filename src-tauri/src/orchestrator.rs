@@ -83,7 +83,14 @@ pub fn start_benchmark_run(
 
     let preset = db.get_preset(&preset_id)?;
     let settings = db.get_settings()?;
-    let total_iterations = settings.measured_iterations.max(1);
+    let cfg: serde_json::Value =
+        serde_json::from_str(&preset.config_json).unwrap_or_else(|_| serde_json::json!({}));
+    // ComfyUI caches node outputs internally unless a seed parameter is randomized.
+    let total_iterations = if preset.module_type == ModuleType::Comfyui && !has_random_seeds(&cfg) {
+        1
+    } else {
+        settings.measured_iterations.max(1)
+    };
 
     let initial = OrchestratorState {
         phase: RunPhase::Preflight,
@@ -177,9 +184,6 @@ pub fn start_benchmark_run(
             return;
         }
 
-    let cfg: serde_json::Value =
-        serde_json::from_str(&preset.config_json).unwrap_or_else(|_| serde_json::json!({}));
-
     let backend_tag = db
         .get_profile(&profile_id)
         .ok()
@@ -233,6 +237,7 @@ pub fn start_benchmark_run(
             let _ = db.insert_run(&run);
             telemetry.set_active_run(Some(run_id.clone()));
             telemetry.set_workload_active(true);
+            telemetry.record_boundary_sample(&app, &db, &settings, &run_id).await;
 
             let exec_result: Result<(), String> = if dry_run {
                 execute_simulated_iteration(&app, &db, &preset, &cfg, &run_id, iter, &profile_id, &mut st, &orch).await
@@ -337,10 +342,18 @@ pub fn start_benchmark_run(
                         }
                     }
                     ModuleType::Comfyui => {
-                        let workflow_str = cfg
-                            .get("workflow")
-                            .map(|w| w.to_string())
+                        let raw_workflow_str = cfg
+                            .get("workflowJson")
+                            .and_then(|v| v.as_str())
+                            .filter(|s| !s.trim().is_empty())
+                            .map(|s| s.to_string())
+                            .or_else(|| cfg.get("workflow").map(|w| w.to_string()))
                             .unwrap_or_else(|| "{}".to_string());
+                        let (workflow_str, effective_seed) = apply_random_seeds(
+                            &raw_workflow_str,
+                            &cfg,
+                            cfg.get("seed").and_then(|v| v.as_i64()).unwrap_or(104729),
+                        );
                         let steps = cfg.get("steps").and_then(|v| v.as_i64()).unwrap_or(8);
                         let app_prog = app.clone();
                         match run_comfyui_iteration(
@@ -352,7 +365,7 @@ pub fn start_benchmark_run(
                             steps,
                             cfg.get("cfg").and_then(|v| v.as_f64()).unwrap_or(1.0),
                             cfg.get("sampler").and_then(|v| v.as_str()).unwrap_or("Euler"),
-                            cfg.get("seed").and_then(|v| v.as_i64()).unwrap_or(104729),
+                            effective_seed,
                             &db.artifacts_dir,
                             &orch.abort_flag,
                             move |cur, max| {
@@ -378,6 +391,7 @@ pub fn start_benchmark_run(
                 }
             };
 
+            telemetry.record_boundary_sample(&app, &db, &settings, &run_id).await;
             telemetry.set_workload_active(false);
             telemetry.set_active_run(None);
 
@@ -436,6 +450,55 @@ pub fn start_benchmark_run(
     });
 
     Ok(orchestrator.snapshot())
+}
+
+fn has_random_seeds(cfg: &serde_json::Value) -> bool {
+    cfg.get("randomSeeds")
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().any(|v| v.as_str().is_some_and(|s| !s.trim().is_empty())))
+        .unwrap_or(false)
+}
+
+fn apply_random_seeds(
+    workflow_json: &str,
+    cfg: &serde_json::Value,
+    fallback_seed: i64,
+) -> (String, i64) {
+    let Some(random_keys) = cfg.get("randomSeeds").and_then(|v| v.as_array()) else {
+        return (workflow_json.to_string(), fallback_seed);
+    };
+    let keys: Vec<&str> = random_keys.iter().filter_map(|v| v.as_str()).collect();
+    if keys.is_empty() {
+        return (workflow_json.to_string(), fallback_seed);
+    }
+
+    let Ok(mut doc) = serde_json::from_str::<serde_json::Value>(workflow_json) else {
+        return (workflow_json.to_string(), fallback_seed);
+    };
+    let Some(nodes) = doc.as_object_mut() else {
+        return (workflow_json.to_string(), fallback_seed);
+    };
+
+    let mut last_seed = fallback_seed;
+    for key in keys {
+        let Some((node_id, input_name)) = key.split_once("::") else {
+            continue;
+        };
+        if let Some(inputs) = nodes
+            .get_mut(node_id)
+            .and_then(|n| n.get_mut("inputs"))
+            .and_then(|i| i.as_object_mut())
+        {
+            if inputs.contains_key(input_name) {
+                let rand_seed = (Uuid::new_v4().as_u128() as i64).abs() & 0x001F_FFFF_FFFF_FFFF;
+                inputs.insert(input_name.to_string(), serde_json::json!(rand_seed));
+                last_seed = rand_seed;
+            }
+        }
+    }
+
+    let updated = serde_json::to_string(&doc).unwrap_or_else(|_| workflow_json.to_string());
+    (updated, last_seed)
 }
 
 #[allow(clippy::too_many_arguments)]

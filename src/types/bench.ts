@@ -392,6 +392,14 @@ export interface RunDetail {
   telemetrySamples: TelemetrySample[]
 }
 
+export interface ArtifactPreviewPayload {
+  kind: 'image' | 'video' | 'text' | 'binary'
+  mimeType: string
+  filename: string
+  dataUrl: string | null
+  textContent: string | null
+}
+
 export interface PreswapStep {
   id: number
   title: string
@@ -504,6 +512,18 @@ export interface DbDiagnostics {
   catalogCounts: CatalogCounts
 }
 
+export interface ToolDownloadResult {
+  tool: string
+  version: string
+  exePath: string
+  message: string
+}
+
+export interface ToolPaths {
+  lhmExePath: string | null
+  presentmonExePath: string | null
+}
+
 export interface DetectedDisplay {
   deviceName: string
   width: number
@@ -534,6 +554,10 @@ export interface DetectedSystemInfo {
   osVersion: string | null
   powerPlan: string | null
   hagsEnabled: boolean | null
+  vbios: string | null
+  rebarEnabled: boolean | null
+  gpuTdpW: number | null
+  gpuPcieInterface: string | null
   displays: DetectedDisplay[]
 }
 

@@ -1,8 +1,10 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import hardwareCatalogJson from '../../shared/hardware-catalog.json'
+import { presetHasRandomSeeds } from '@/utils/comfyWorkflow'
 import type {
   AppSettings,
+  ArtifactPreviewPayload,
   ComfyWorkflowCheckInput,
   ComfyWorkflowValidation,
   ComparisonReport,
@@ -28,6 +30,8 @@ import type {
   SuitePreset,
   TelemetrySample,
   ThermalAlertEvent,
+  ToolDownloadResult,
+  ToolPaths,
 } from '@/types/bench'
 
 const SIM_CATALOG: HardwareCatalog = hardwareCatalogJson as HardwareCatalog
@@ -43,238 +47,6 @@ export function isTauriRuntime(): boolean {
 const simProfiles: HardwareProfile[] = []
 
 const simPresets: SuitePreset[] = [
-  {
-    id: 'LLM-Short-QA',
-    moduleType: 'llm',
-    presetName: 'Short QA — Baseline Latency',
-    isLocked: true,
-    isArchived: false,
-    schemaVersion: 1,
-    configJson: JSON.stringify({
-      category: 'Baseline Latency',
-      targetInputTokens: 100,
-      maxTokens: 256,
-      temperature: 0.0,
-      seed: 42,
-      numCtx: 2048,
-      modelMatrixId: 'LLM-Fast-Dense',
-      modelName: 'gemma-4-12b-unified',
-      quantLabel: 'UD-Q4_K_XL',
-      endpointType: 'ollama',
-      prompt: 'Explain in concise technical bullet points how PCIe 4.0 x16 bandwidth interacts with VRAM capacity.',
-    }, null, 2),
-  },
-  {
-    id: 'LLM-Code-Gen',
-    moduleType: 'llm',
-    presetName: 'Code Gen — Synthetic Throughput',
-    isLocked: true,
-    isArchived: false,
-    schemaVersion: 1,
-    configJson: JSON.stringify({
-      category: 'Synthetic Throughput',
-      targetInputTokens: 400,
-      maxTokens: 768,
-      temperature: 0.0,
-      seed: 42,
-      numCtx: 4096,
-      modelMatrixId: 'LLM-MoE-Primary',
-      modelName: 'gemma-4-26b-a4b-moe',
-      quantLabel: 'UD-Q4_K_XL',
-      endpointType: 'ollama',
-      prompt: 'Write a complete Rust module implementing a lock-free ring buffer with unit tests.',
-    }, null, 2),
-  },
-  {
-    id: 'LLM-RAG-Med',
-    moduleType: 'llm',
-    presetName: 'RAG Medium — Prefill Stress (4K)',
-    isLocked: true,
-    isArchived: false,
-    schemaVersion: 1,
-    configJson: JSON.stringify({
-      category: 'Prefill Stress (4K)',
-      targetInputTokens: 2048,
-      maxTokens: 256,
-      temperature: 0.0,
-      seed: 42,
-      numCtx: 4096,
-      modelMatrixId: 'LLM-MoE-Primary',
-      modelName: 'gemma-4-26b-a4b-moe',
-      quantLabel: 'UD-Q4_K_XL',
-      endpointType: 'openai',
-      prompt: 'Summarize architectural trade-offs across the hardware telemetry specification excerpts.',
-    }, null, 2),
-  },
-  {
-    id: 'LLM-RAG-Long',
-    moduleType: 'llm',
-    presetName: 'RAG Long — Context Scaling (8K)',
-    isLocked: true,
-    isArchived: false,
-    schemaVersion: 1,
-    configJson: JSON.stringify({
-      category: 'Context Scaling (8K)',
-      targetInputTokens: 8192,
-      maxTokens: 256,
-      temperature: 0.0,
-      seed: 42,
-      numCtx: 8192,
-      modelMatrixId: 'LLM-MoE-Large',
-      modelName: 'qwen4-35b-a3b',
-      quantLabel: 'UD-Q4_K_XL',
-      endpointType: 'openai',
-      prompt: 'Analyze the 8K-token benchmark trace excerpt and identify KV-cache eviction events.',
-    }, null, 2),
-  },
-  {
-    id: 'LLM-Reasoning',
-    moduleType: 'llm',
-    presetName: 'Reasoning — Power/Thermal Soak',
-    isLocked: true,
-    isArchived: false,
-    schemaVersion: 1,
-    configJson: JSON.stringify({
-      category: 'Power/Thermal Soak',
-      targetInputTokens: 300,
-      maxTokens: 1024,
-      temperature: 0.0,
-      seed: 42,
-      numCtx: 4096,
-      modelMatrixId: 'LLM-Dense-Ceiling',
-      modelName: 'qwen-3.8-27b-dense',
-      quantLabel: 'UD-Q4_K_M',
-      endpointType: 'ollama',
-      prompt: 'Derive the electro-thermal energy budget of sustained decode loops comparing GDDR6 vs GDDR6X.',
-    }, null, 2),
-  },
-  {
-    id: 'IMG-ZImage-Turbo-Speed',
-    moduleType: 'comfyui',
-    presetName: 'Z-Image Turbo (6B INT8)',
-    isLocked: true,
-    isArchived: false,
-    schemaVersion: 1,
-    configJson: JSON.stringify({
-      baseModel: 'Z-Image Turbo (6B, Apache 2.0)',
-      precision: 'INT8',
-      vramEstimateGb: 6.2,
-      resolution: '1024x1024',
-      steps: 8,
-      cfg: 1.0,
-      sampler: 'Euler',
-      scheduler: 'Normal',
-      seed: 104729,
-      batchSize: 1,
-      intent: 'High-speed low-step latency and images/minute baseline.',
-    }, null, 2),
-  },
-  {
-    id: 'IMG-FLUX3-Klein-Gen',
-    moduleType: 'comfyui',
-    presetName: 'FLUX 3 Image Klein (5.6B INT8)',
-    isLocked: true,
-    isArchived: false,
-    schemaVersion: 1,
-    configJson: JSON.stringify({
-      baseModel: 'FLUX 3 Image Klein (5.6B, Oct 2026)',
-      precision: 'INT8',
-      vramEstimateGb: 8.0,
-      resolution: '1024x1024',
-      steps: 16,
-      cfg: 3.5,
-      sampler: 'FlowMatchEuler',
-      scheduler: 'Simple',
-      seed: 208391,
-      batchSize: 1,
-      intent: 'Modern unified text-to-image + editing architecture parity.',
-    }, null, 2),
-  },
-  {
-    id: 'IMG-Krea2-Turbo-Photo',
-    moduleType: 'comfyui',
-    presetName: 'Krea 2 Turbo (12B DiT FP8)',
-    isLocked: true,
-    isArchived: false,
-    schemaVersion: 1,
-    configJson: JSON.stringify({
-      baseModel: 'Krea 2 Turbo (12B DiT)',
-      precision: 'FP8',
-      vramEstimateGb: 12.6,
-      resolution: '1024x1024',
-      steps: 8,
-      cfg: 2.0,
-      sampler: 'DPM++ 2M',
-      scheduler: 'Normal',
-      seed: 309142,
-      batchSize: 1,
-      intent: 'Near-ceiling 16 GB VRAM capacity stress; RDNA 2 lacks native FP8.',
-    }, null, 2),
-  },
-  {
-    id: 'IMG-QwenImage21-Text',
-    moduleType: 'comfyui',
-    presetName: 'Qwen-Image-2.1 (7B+8B INT8)',
-    isLocked: true,
-    isArchived: false,
-    schemaVersion: 1,
-    configJson: JSON.stringify({
-      baseModel: 'Qwen-Image-2.1 / Turbo',
-      precision: 'INT8',
-      vramEstimateGb: 11.5,
-      resolution: '1024x1024',
-      steps: 25,
-      cfg: 4.0,
-      sampler: 'DPM++ 2M Karras',
-      scheduler: 'Karras',
-      seed: 412887,
-      batchSize: 1,
-      intent: 'Multimodal text-encoder overhead and signage/typography clarity.',
-    }, null, 2),
-  },
-  {
-    id: 'IMG-HiRes-Batch-Stress',
-    moduleType: 'comfyui',
-    presetName: 'HiRes Batch Stress (B4)',
-    isLocked: false,
-    isArchived: false,
-    schemaVersion: 1,
-    configJson: JSON.stringify({
-      baseModel: 'Z-Image Turbo (6B INT8) / HiDream-O1-Image',
-      precision: 'INT8',
-      vramEstimateGb: 14.2,
-      resolution: '1024x1024',
-      steps: 8,
-      cfg: 1.0,
-      sampler: 'Euler',
-      scheduler: 'Normal',
-      seed: 104729,
-      batchSize: 4,
-      intent: 'Parallel tensor throughput, batch memory pressure, and thermal saturation.',
-    }, null, 2),
-  },
-  {
-    id: 'IMG-Custom-JSON',
-    moduleType: 'comfyui',
-    presetName: 'Custom ComfyUI API Workflow',
-    isLocked: false,
-    isArchived: false,
-    schemaVersion: 1,
-    configJson: JSON.stringify({
-      baseModel: 'User-Defined (legacy SDXL ref or custom DiT)',
-      precision: 'Configurable',
-      vramEstimateGb: 0,
-      resolution: '1024x1024',
-      steps: 20,
-      cfg: 5.0,
-      sampler: 'Euler',
-      scheduler: 'Normal',
-      seed: 42,
-      batchSize: 1,
-      intent: 'Import custom ComfyUI API JSON workflow with pinned model hash.',
-      workflow: {},
-    }, null, 2),
-  },
   {
     id: 'GAME-POE2-4K',
     moduleType: 'gaming',
@@ -358,7 +130,7 @@ let simSettings: AppSettings = {
   thermalHotspotLimitC: 110.0,
   thermalHoldSeconds: 3,
   ollamaEndpoint: 'http://127.0.0.1:11434',
-  openaiEndpoint: 'http://127.0.0.1:1234',
+  openaiEndpoint: '',
   comfyuiEndpoint: 'http://127.0.0.1:8188',
   presentmonPath: 'PresentMon.exe',
   globalHotkey: 'Ctrl+Shift+F10',
@@ -782,6 +554,16 @@ export const bridge = {
     return { ...created }
   },
 
+  async renamePreset(presetId: string, presetName: string): Promise<SuitePreset> {
+    if (isTauriRuntime()) return invoke('rename_preset', { presetId, presetName })
+    const trimmed = presetName.trim()
+    if (!trimmed) throw new Error('Benchmark name cannot be empty.')
+    const target = simPresets.find((p) => p.id === presetId)
+    if (!target) throw new Error(`Preset '${presetId}' not found.`)
+    target.presetName = trimmed
+    return { ...target }
+  },
+
   async setPresetArchived(presetId: string, archived: boolean): Promise<SuitePreset> {
     if (isTauriRuntime()) return invoke('set_preset_archived', { presetId, archived })
     const target = simPresets.find((p) => p.id === presetId)
@@ -924,13 +706,18 @@ export const bridge = {
     if (isTauriRuntime()) return invoke('start_run', { profileId, presetId, dryRun })
     simAbortFlag = false
     const preset = simPresets.find((p) => p.id === presetId) ?? simPresets[0]!
+    // ComfyUI caches node outputs internally unless a seed parameter is randomized.
+    const totalIterations =
+      preset.moduleType === 'comfyui' && !presetHasRandomSeeds(preset.configJson)
+        ? 1
+        : simSettings.measuredIterations
     emitSimState({
       phase: 'preflight',
       runId: `sim-${Date.now()}`,
       profileId,
       presetId,
       iteration: 0,
-      totalIterations: simSettings.measuredIterations,
+      totalIterations,
       progressPct: 6,
       message: `Preflight checks for ${preset.id}…`,
       dryRun,
@@ -958,12 +745,12 @@ export const bridge = {
         'complete. ', 'Evaluating ', 'steady-state ', 'decode ', 'bandwidth ', 'and ',
         'electro-thermal ', 'efficiency.\n',
       ]
-      for (let iter = 1; iter <= simSettings.measuredIterations; iter++) {
+      for (let iter = 1; iter <= totalIterations; iter++) {
         emitSimState({
           phase: 'cooldown_gate',
           iteration: iter,
-          progressPct: 30 + ((iter - 1) / simSettings.measuredIterations) * 58,
-          message: `Cooldown gate before iteration ${iter}/${simSettings.measuredIterations} (target <= ${simSettings.cooldownTargetC}°C)…`,
+          progressPct: 30 + ((iter - 1) / totalIterations) * 58,
+          message: `Cooldown gate before iteration ${iter}/${totalIterations} (target <= ${simSettings.cooldownTargetC}°C)…`,
         })
         await sleep(320)
         if (simAbortFlag) return emitSimState({ phase: 'aborted', message: 'Run aborted by user.' })
@@ -972,7 +759,7 @@ export const bridge = {
         emitSimState({
           phase: 'measured_run',
           iteration: iter,
-          message: `Measured iteration ${iter}/${simSettings.measuredIterations} — ${preset.presetName}…`,
+          message: `Measured iteration ${iter}/${totalIterations} — ${preset.presetName}…`,
         })
         for (let i = 0; i < tokens.length; i++) {
           if (simAbortFlag) {
@@ -1018,7 +805,7 @@ export const bridge = {
         moduleType: preset.moduleType,
         status: 'completed',
         isWarmup: false,
-        iterationIndex: simSettings.measuredIterations,
+        iterationIndex: totalIterations,
         startedAtUtc: completedAt,
         endedAtUtc: completedAt,
         primaryMetricLabel: refMeta?.metricLabel ?? (preset.moduleType === 'llm' ? 'Decode TPS' : preset.moduleType === 'comfyui' ? 'Wall Time' : 'Average FPS'),
@@ -1032,7 +819,7 @@ export const bridge = {
       emitSimState({
         phase: 'complete',
         progressPct: 100,
-        message: `Completed ${simSettings.measuredIterations} measured iterations for ${preset.id} (simulated dry-run).`,
+        message: `Completed ${totalIterations} measured iteration(s) for ${preset.id} (simulated dry-run).`,
       })
     })()
 
@@ -1097,6 +884,16 @@ export const bridge = {
         details: 'Browser preview mode — run inside Tauri desktop shell to validate against ComfyUI /object_info.',
       }
     })
+  },
+  async uploadComfyUiImage(
+    endpointUrl: string,
+    filename: string,
+    bytes: number[]
+  ): Promise<string> {
+    if (isTauriRuntime()) {
+      return invoke('upload_comfyui_image_cmd', { endpointUrl, filename, bytes })
+    }
+    return filename
   },
 
   async importPresentMonCsv(input: ImportPresentMonInput): Promise<GamingCapture> {
@@ -1195,6 +992,10 @@ export const bridge = {
       osVersion: null,
       powerPlan: null,
       hagsEnabled: null,
+      vbios: null,
+      rebarEnabled: null,
+      gpuTdpW: null,
+      gpuPcieInterface: null,
       displays: [],
     }
   },
@@ -1253,6 +1054,106 @@ export const bridge = {
           SIM_CATALOG.platformOptions.osConfigs.length +
           SIM_CATALOG.platformOptions.coolingOptions.length,
       },
+    }
+  },
+
+  async openExternalUrl(url: string): Promise<void> {
+    if (isTauriRuntime()) return invoke('open_external_url', { url })
+    if (typeof window !== 'undefined') {
+      window.open(url, '_blank', 'noopener,noreferrer')
+    }
+  },
+
+  async downloadLatestTool(tool: 'presentmon' | 'lhm'): Promise<ToolDownloadResult> {
+    if (isTauriRuntime()) return invoke('download_latest_tool', { tool })
+    return {
+      tool,
+      version: 'sim-latest',
+      exePath:
+        tool === 'presentmon'
+          ? 'C:\\Tools\\PresentMon\\PresentMon.exe'
+          : 'C:\\Tools\\LibreHardwareMonitor\\LibreHardwareMonitor.exe',
+      message:
+        tool === 'presentmon'
+          ? 'Simulated PresentMon download (run inside Tach desktop app to download).'
+          : 'Simulated LibreHardwareMonitor download (run inside Tach desktop app to download).',
+    }
+  },
+
+  async detectLocalEndpoints(): Promise<EndpointHealth[]> {
+    if (isTauriRuntime()) return invoke('detect_local_endpoints')
+    return [
+      {
+        endpointUrl: 'http://127.0.0.1:11434',
+        serviceType: 'ollama',
+        reachable: false,
+        latencyMs: null,
+        details: 'Browser simulation mode',
+        modelsOrStats: [],
+      },
+      {
+        endpointUrl: 'http://127.0.0.1:8188',
+        serviceType: 'comfyui',
+        reachable: false,
+        latencyMs: null,
+        details: 'Browser simulation mode',
+        modelsOrStats: [],
+      },
+    ]
+  },
+
+  async getToolPaths(): Promise<ToolPaths> {
+    if (isTauriRuntime()) return invoke('get_tool_paths')
+    return { lhmExePath: null, presentmonExePath: null }
+  },
+
+  async launchLhm(): Promise<string> {
+    if (isTauriRuntime()) return invoke('launch_lhm')
+    return 'Simulated LibreHardwareMonitor launch (run inside Tach desktop app).'
+  },
+
+  async pollTelemetryNow(): Promise<TelemetrySample | null> {
+    if (isTauriRuntime()) return invoke('poll_telemetry_now')
+    return simTelemetryHistory.length ? simTelemetryHistory[simTelemetryHistory.length - 1]! : null
+  },
+
+  async readArtifactPreview(path: string): Promise<ArtifactPreviewPayload> {
+    if (isTauriRuntime()) return invoke('read_artifact_preview', { path })
+    const filename = path.split(/[/\\]/).pop() || 'artifact'
+    const lower = filename.toLowerCase()
+    if (lower.endsWith('.csv') || lower.endsWith('.txt') || lower.endsWith('.json')) {
+      return {
+        kind: 'text',
+        mimeType: lower.endsWith('.csv') ? 'text/csv' : 'text/plain',
+        filename,
+        dataUrl: null,
+        textContent: `Preview unavailable in browser mode.\nArtifact path: ${path}`,
+      }
+    }
+    if (/\.(png|jpe?g|webp|gif|bmp)$/.test(lower)) {
+      return {
+        kind: 'image',
+        mimeType: 'image/png',
+        filename,
+        dataUrl: null,
+        textContent: null,
+      }
+    }
+    if (/\.(mp4|webm)$/.test(lower)) {
+      return {
+        kind: 'video',
+        mimeType: lower.endsWith('.webm') ? 'video/webm' : 'video/mp4',
+        filename,
+        dataUrl: null,
+        textContent: null,
+      }
+    }
+    return {
+      kind: 'binary',
+      mimeType: 'application/octet-stream',
+      filename,
+      dataUrl: null,
+      textContent: null,
     }
   },
 

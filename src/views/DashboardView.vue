@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import {
   AyuBadge,
   AyuButton,
@@ -10,6 +10,7 @@ import {
 } from '@10jmellott/ayu-radix'
 import type { TableColumn } from '@10jmellott/ayu-radix/components/Table.vue'
 import { useBenchStore } from '@/composables/useBenchStore'
+import { bridge } from '@/services/tauriBridge'
 import TelemetrySparkline from '@/components/TelemetrySparkline.vue'
 import { downloadTextFile, exportProfileReport, profileSlug, type ProfileExportFormat } from '@/utils/profileExport'
 
@@ -144,6 +145,37 @@ const showTelemetryStrip = computed(() => {
   return Boolean(provider && provider !== 'simulated')
 })
 
+const showLhmLaunchPrompt = computed(() =>
+  Boolean(
+    store.lhmExePath &&
+      store.settings.sensorProvider !== 'simulated' &&
+      !showTelemetryStrip.value
+  )
+)
+
+const launchingLhm = ref(false)
+
+async function handleLaunchLhm() {
+  launchingLhm.value = true
+  try {
+    const msg = await bridge.launchLhm()
+    void store.enableFastRecheck()
+    toast.push({
+      title: 'Launching LibreHardwareMonitor',
+      description: `${msg} Rechecking Endpoints & GPU metrics every 15s.`,
+      variant: 'info',
+    })
+  } catch (err) {
+    toast.push({
+      title: 'Launch failed',
+      description: err instanceof Error ? err.message : String(err),
+      variant: 'error',
+    })
+  } finally {
+    launchingLhm.value = false
+  }
+}
+
 // Group latest completed run per preset for the active card scoreboard
 const activeCompletedRuns = computed(() =>
   store.activeProfileRuns.filter((r) => !r.isWarmup && r.status === 'completed')
@@ -202,18 +234,29 @@ const scoreboardRows = computed(() =>
 const systemSpecs = computed(() => {
   const p = store.activeProfile
   const d = store.detectedSystem
-  const gpuSpec = p
-    ? [
-        p.gpuArchitecture,
-        p.gpuMemoryType,
-        p.gpuMemoryBusBit ? `${p.gpuMemoryBusBit}-bit` : null,
-        p.gpuMemoryBandwidthGbps ? `${p.gpuMemoryBandwidthGbps} GB/s` : null,
-        p.gpuPcieInterface,
-        p.gpuTdpW ? `${p.gpuTdpW}W` : null,
-      ]
-        .filter(Boolean)
-        .join(' · ')
-    : ''
+  // Catalog entry for the GPU: explicit profile link first, otherwise match the detected/profile name.
+  const gpuNameForMatch = ((p?.gpuName && p.gpuName !== '-' ? p.gpuName : d?.gpuName) || '').toLowerCase()
+  const catGpu =
+    store.catalog?.gpus.find((g) => g.id === p?.gpuCatalogId) ??
+    (gpuNameForMatch
+      ? store.catalog?.gpus.find((g) => {
+          const m = g.modelName.toLowerCase()
+          return gpuNameForMatch.includes(m) || m.includes(gpuNameForMatch)
+        })
+      : undefined)
+  const specBus = p?.gpuMemoryBusBit ?? catGpu?.memoryBusBit
+  const specBw = p?.gpuMemoryBandwidthGbps ?? catGpu?.memoryBandwidthGbps
+  const specTdp = p?.gpuTdpW ?? d?.gpuTdpW ?? catGpu?.tdpW
+  const gpuSpec = [
+    p?.gpuArchitecture ?? catGpu?.architecture,
+    p?.gpuMemoryType ?? catGpu?.memoryType,
+    specBus ? `${specBus}-bit` : null,
+    specBw ? `${specBw} GB/s` : null,
+    p?.gpuPcieInterface ?? catGpu?.pcieInterface ?? d?.gpuPcieInterface,
+    specTdp ? `${specTdp}W` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
   const cpuName = p?.cpuName && p.cpuName !== '-' ? p.cpuName : d?.cpuName || ''
   const cpuCores = p?.cpuCores ?? d?.cpuCores ?? null
   const cpuThreads = p?.cpuThreads ?? d?.cpuThreads ?? null
@@ -250,21 +293,23 @@ const systemSpecs = computed(() => {
       : ''
   const driverVal = (p?.driverVersion && p.driverVersion !== '-' ? p.driverVersion : d?.driverVersion) || '-'
   const osVal = [p?.osVersion || d?.osVersion, p?.powerPlan || d?.powerPlan].filter(Boolean).join(' · ') || '-'
-  const hags = p?.hagsEnabled ?? d?.hagsEnabled ?? false
-  return [
+  const hags = d?.hagsEnabled ?? p?.hagsEnabled ?? false
+  const rebar = d?.rebarEnabled ?? p?.rebarEnabled ?? false
+  const vbios = p?.vbios || d?.vbios || '-'
+  const rows = [
     { key: 'GPU', val: (p?.gpuName && p.gpuName !== '-' ? p.gpuName : d?.gpuName) || '-' },
     { key: 'GPU Specs', val: gpuSpec || '-' },
-    { key: 'Driver / VBIOS', val: `${driverVal} · ${p?.vbios || '-'}` },
+    { key: 'Driver / VBIOS', val: `${driverVal} · ${vbios}` },
     { key: 'CPU', val: cpuSpec || '-' },
     { key: 'Chipset / Board', val: boardSpec || '-' },
     { key: 'System Memory', val: ramSpec || '-' },
     { key: 'Storage', val: p?.storageSpec || d?.storageSpec || '-' },
-    { key: 'PSU', val: p?.psuSpec || '-' },
     { key: 'OS / Power Plan', val: osVal },
-    { key: 'Cooling', val: p?.chassisCooling || '-' },
-    { key: 'ReBAR / HAGS', val: `${p?.rebarEnabled ? 'Enabled' : '-'} / ${hags ? 'On' : '-'}` },
+    { key: 'ReBAR / HAGS', val: `${rebar ? 'Enabled' : 'Off'} / ${hags ? 'On' : 'Off'}` },
     { key: 'Displays', val: profileDisplays || detectedDisplays || '-' },
   ]
+
+  return rows
 })
 
 async function launchPreset(presetId: string) {
@@ -340,6 +385,26 @@ async function handleExport(format: ProfileExportFormat) {
         </AyuButton>
       </div>
     </div>
+
+    <!-- LHM Launch Prompt (shown when installed but not responding) -->
+    <AyuCard v-if="showLhmLaunchPrompt" variant="panel" padding="md">
+      <div class="gbs-card-head">
+        <div>
+          <h2 class="gbs-section-title">LibreHardwareMonitor Not Responding</h2>
+          <p class="gbs-muted-sm">
+            Launch it minimized in the background with its web server enabled (port 8085) to measure GPU clock speeds and temperatures.
+          </p>
+        </div>
+        <AyuButton
+          size="sm"
+          variant="primary"
+          :loading="launchingLhm"
+          @click="handleLaunchLhm"
+        >
+          Launch LibreHardwareMonitor
+        </AyuButton>
+      </div>
+    </AyuCard>
 
     <!-- Section 1: Live Telemetry Instrument Strip (shown only for real data or explicit simulation) -->
     <div v-if="showTelemetryStrip" class="gbs-grid-4">
@@ -468,10 +533,10 @@ async function handleExport(format: ProfileExportFormat) {
       </div>
     </AyuCard>
 
-    <!-- Section 4: Active System Record -->
+    <!-- Section 4: Current Hardware -->
     <AyuCard variant="elevated" padding="lg">
       <div class="gbs-card-head">
-        <h2 class="gbs-section-title">Active System Record</h2>
+        <h2 class="gbs-section-title">Current Hardware</h2>
         <AyuButton size="sm" variant="ghost" @click="store.setActiveView('catalog')">
           Hardware Catalog
         </AyuButton>

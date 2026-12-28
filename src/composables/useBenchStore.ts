@@ -68,6 +68,8 @@ const preswapSteps = ref<PreswapStep[]>([])
 const dbDiagnostics = ref<DbDiagnostics | null>(null)
 const elevationStatus = ref<ElevationStatus | null>(null)
 const uacModalOpen = ref(false)
+const lhmExePath = ref<string | null>(null)
+const fastRecheckActive = ref(false)
 const settingsDirty = ref(false)
 const pendingSettingsSave = ref<(() => Promise<boolean>) | null>(null)
 
@@ -80,7 +82,7 @@ const settings = ref<AppSettings>({
   thermalHotspotLimitC: 110,
   thermalHoldSeconds: 3,
   ollamaEndpoint: 'http://127.0.0.1:11434',
-  openaiEndpoint: 'http://127.0.0.1:1234',
+  openaiEndpoint: '',
   comfyuiEndpoint: 'http://127.0.0.1:8188',
   presentmonPath: 'PresentMon.exe',
   globalHotkey: 'Ctrl+Shift+F10',
@@ -107,7 +109,9 @@ const orchestratorState = ref<OrchestratorState>({
 
 const tokenOutputBuffer = ref<string>('')
 const thermalAlert = ref<ThermalAlertEvent | null>(null)
-const selectedPresetId = ref<string>('LLM-Code-Gen')
+const runFailureAlert = ref<{ title: string; message: string; runId: string | null } | null>(null)
+const pendingRunId = ref<string | null>(null)
+const selectedPresetId = ref<string>('')
 const runQueue = ref<string[]>([])
 let activeQueueProfileId = ''
 let activeQueueDryRun = false
@@ -154,6 +158,22 @@ const store = reactive({
   dbDiagnostics,
   elevationStatus,
   uacModalOpen,
+  lhmExePath,
+  fastRecheckActive,
+  enableFastRecheck: async () => {
+    fastRecheckActive.value = true
+    await Promise.allSettled([
+      store.checkEndpoints(),
+      store.pollTelemetryNow(),
+    ])
+  },
+  pollTelemetryNow: async () => {
+    const sample = await bridge.pollTelemetryNow()
+    if (sample) {
+      telemetryHistory.value = [...telemetryHistory.value.slice(-119), sample]
+    }
+    return sample
+  },
   settingsDirty,
   registerSettingsSaveHandler: (fn: (() => Promise<boolean>) | null) => {
     pendingSettingsSave.value = fn
@@ -171,6 +191,8 @@ const store = reactive({
   ),
   tokenOutputBuffer,
   thermalAlert,
+  runFailureAlert,
+  pendingRunId,
   selectedPresetId,
   runQueue,
   init: async () => {
@@ -335,11 +357,41 @@ const store = reactive({
       presets.value = loadedPresets
       runs.value = loadedRuns
       settings.value = loadedSettings
+      if (isTauriRuntime() && (!loadedSettings.ollamaEndpoint?.trim() || !loadedSettings.comfyuiEndpoint?.trim())) {
+        try {
+          const detected = await bridge.detectLocalEndpoints()
+          let nextSettings = { ...loadedSettings }
+          let changed = false
+          for (const d of detected) {
+            if (!d.reachable) continue
+            if (d.serviceType === 'ollama' && !nextSettings.ollamaEndpoint?.trim()) {
+              nextSettings.ollamaEndpoint = d.endpointUrl
+              changed = true
+            }
+            if (d.serviceType === 'comfyui' && !nextSettings.comfyuiEndpoint?.trim()) {
+              nextSettings.comfyuiEndpoint = d.endpointUrl
+              changed = true
+            }
+          }
+          if (changed) {
+            settings.value = await bridge.saveSettings(nextSettings)
+          }
+        } catch {
+          // Non-fatal; user can fill manually or click Auto-detect in Settings
+        }
+      }
       preswapSteps.value = loadedSteps
       telemetryHistory.value = loadedTel
       orchestratorState.value = loadedOrch
       elevationStatus.value = loadedElev
       dbDiagnostics.value = loadedDiag
+
+      try {
+        const toolPaths = await bridge.getToolPaths()
+        lhmExePath.value = toolPaths.lhmExePath
+      } catch {
+        // Non-fatal in browser mode
+      }
 
       if (loadedElev.requiresElevation) {
         uacModalOpen.value = true
@@ -372,6 +424,16 @@ const store = reactive({
             } else {
               runQueue.value = []
               if (nextState.phase === 'complete') {
+                setActiveView('history')
+              } else if (nextState.phase === 'failed' || nextState.phase === 'failed_oom') {
+                runFailureAlert.value = {
+                  title: nextState.phase === 'failed_oom' ? 'Benchmark run failed (Out of Memory)' : 'Benchmark run failed',
+                  message: nextState.message || 'The benchmark run encountered an error.',
+                  runId: nextState.runId,
+                }
+                if (nextState.runId) {
+                  pendingRunId.value = nextState.runId
+                }
                 setActiveView('history')
               }
             }
@@ -465,6 +527,12 @@ const store = reactive({
     dbDiagnostics.value = await bridge.getDbDiagnostics()
     return created
   },
+  renamePreset: async (presetId: string, presetName: string) => {
+    const updated = await bridge.renamePreset(presetId, presetName)
+    presets.value = await bridge.listPresets()
+    runs.value = await bridge.listRuns()
+    return updated
+  },
   setPresetArchived: async (presetId: string, archived: boolean) => {
     const updated = await bridge.setPresetArchived(presetId, archived)
     presets.value = await bridge.listPresets()
@@ -478,6 +546,7 @@ const store = reactive({
   startRun: async (profileId: string, presetId: string, dryRun: boolean) => {
     tokenOutputBuffer.value = ''
     thermalAlert.value = null
+    runFailureAlert.value = null
     selectedPresetId.value = presetId
     const next = await bridge.startRun(profileId, presetId, dryRun)
     orchestratorState.value = next

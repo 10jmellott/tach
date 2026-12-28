@@ -54,7 +54,11 @@ pub fn detect_system_info() -> DetectedSystemInfo {
     };
 
     #[cfg(windows)]
-    windows_impl::populate_cim_metadata(&mut info);
+    {
+        windows_impl::populate_cim_metadata(&mut info);
+        windows_impl::populate_nvidia_metadata(&mut info);
+        windows_impl::populate_generic_gpu_metadata(&mut info);
+    }
 
     info
 }
@@ -256,31 +260,233 @@ mod windows_impl {
         hags_enabled: Option<bool>,
     }
 
+    fn nvidia_smi_exe() -> std::path::PathBuf {
+        for c in [
+            r"C:\Windows\System32\nvidia-smi.exe",
+            r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe",
+        ] {
+            let p = std::path::PathBuf::from(c);
+            if p.exists() {
+                return p;
+            }
+        }
+        std::path::PathBuf::from("nvidia-smi")
+    }
+
+    fn run_nvidia_smi(args: &[&str]) -> Option<String> {
+        let out = Command::new(nvidia_smi_exe())
+            .args(args)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        Some(String::from_utf8_lossy(&out.stdout).to_string())
+    }
+
+    fn parse_field(raw: &str) -> Option<String> {
+        let v = raw.trim();
+        if v.is_empty() || v.starts_with('[') || v.eq_ignore_ascii_case("n/a") {
+            None
+        } else {
+            Some(v.to_string())
+        }
+    }
+
+    /// Parses the `BAR1 Memory Usage` total (MiB) out of `nvidia-smi -q -d MEMORY`.
+    pub(super) fn parse_bar1_total_mib(text: &str) -> Option<i64> {
+        let mut in_bar1 = false;
+        for line in text.lines() {
+            let t = line.trim();
+            if t.starts_with("BAR1 Memory Usage") {
+                in_bar1 = true;
+                continue;
+            }
+            if in_bar1 && t.starts_with("Total") {
+                return t
+                    .split(':')
+                    .nth(1)?
+                    .trim()
+                    .split_whitespace()
+                    .next()?
+                    .parse::<i64>()
+                    .ok();
+            }
+        }
+        None
+    }
+
+    /// Fills VBIOS, rated TDP, max PCIe link and Resizable BAR state from nvidia-smi (NVIDIA only).
+    /// ReBAR is inferred from the BAR1 aperture: 256 MiB means disabled, anything larger means enabled.
+    pub fn populate_nvidia_metadata(info: &mut DetectedSystemInfo) {
+        if let Some(v) = &info.gpu_vendor {
+            if v != "NVIDIA" {
+                return;
+            }
+        }
+        if let Some(csv) = run_nvidia_smi(&[
+            "--query-gpu=vbios_version,power.default_limit,pcie.link.gen.max,pcie.link.width.max",
+            "--format=csv,noheader,nounits",
+        ]) {
+            if let Some(line) = csv.lines().next() {
+                let f: Vec<&str> = line.split(',').collect();
+                if let Some(v) = f.first().and_then(|s| parse_field(s)) {
+                    info.vbios = Some(v);
+                }
+                if let Some(w) = f.get(1).and_then(|s| parse_field(s)).and_then(|s| s.parse::<f64>().ok()) {
+                    info.gpu_tdp_w = Some(w.round() as i64);
+                }
+                let gen = f.get(2).and_then(|s| parse_field(s));
+                let width = f.get(3).and_then(|s| parse_field(s));
+                if let (Some(g), Some(w)) = (gen, width) {
+                    info.gpu_pcie_interface = Some(format!("PCIe {g}.0 x{w}"));
+                }
+            }
+        }
+        if let Some(text) = run_nvidia_smi(&["-q", "-d", "MEMORY"]) {
+            if let Some(total) = parse_bar1_total_mib(&text) {
+                info.rebar_enabled = Some(total > 256);
+            }
+        }
+    }
+    #[derive(Debug, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct GpuProbe {
+        vbios: Option<String>,
+        largest_bar_mb: Option<i64>,
+        rebar_control_mode: Option<i64>,
+    }
+
+    /// ReBAR is on when the largest PCI memory window of the GPU roughly covers its VRAM
+    /// (classic BAR is 256 MiB). Without a known VRAM size, anything above 256 MiB counts as enabled.
+    pub(super) fn rebar_from_aperture(largest_bar_mb: i64, vram_mb: Option<i64>) -> bool {
+        match vram_mb {
+            Some(v) if v > 512 => largest_bar_mb as f64 >= (v as f64) * 0.9,
+            _ => largest_bar_mb > 256,
+        }
+    }
+
+    /// Vendor-neutral fallback (used for AMD/Intel, and for NVIDIA when nvidia-smi is unavailable):
+    /// - VBIOS from the display-adapter registry class key (`ATIVBIOSVersion` / `BiosString` ...).
+    /// - Resizable BAR / Smart Access Memory from the size of the GPU's PCI memory windows.
+    pub fn populate_generic_gpu_metadata(info: &mut DetectedSystemInfo) {
+        if info.vbios.is_some() && info.rebar_enabled.is_some() {
+            return;
+        }
+        let Some(gpu_name) = info.gpu_name.clone() else { return };
+        let escaped = gpu_name.replace('\'', "''");
+        let script = format!(
+            r#"
+$ErrorActionPreference = 'SilentlyContinue'
+$name = '{escaped}'
+$out = [ordered]@{{}}
+
+function ConvertTo-Text($v) {{
+  if ($v -is [byte[]]) {{
+    $t = [Text.Encoding]::Unicode.GetString($v).Trim([char]0, ' ')
+    if (-not $t -or $t -match '[^\x20-\x7E]') {{ $t = [Text.Encoding]::ASCII.GetString($v).Trim([char]0, ' ') }}
+    return $t
+  }}
+  return ([string]$v).Trim()
+}}
+
+$classKey = 'HKLM:\SYSTEM\ControlSet001\Control\Class\{{4d36e968-e325-11ce-bfc1-08002be10318}}'
+Get-ChildItem $classKey | ForEach-Object {{
+  $p = Get-ItemProperty $_.PSPath
+  if ($p.DriverDesc -eq $name -and $null -ne $p.KMD_RebarControlMode) {{ $out.rebarControlMode = [int64]$p.KMD_RebarControlMode }}
+  if ($p.DriverDesc -eq $name -and -not $out.vbios) {{
+    foreach ($n in 'ATIVBIOSVersion','HardwareInformation.BiosString','BiosString','HardwareInformation.biosVersion') {{
+      $v = $p.$n
+      if ($v) {{ $t = ConvertTo-Text $v; if ($t) {{ $out.vbios = $t; break }} }}
+    }}
+  }}
+}}
+
+$vc = Get-CimInstance Win32_VideoController | Where-Object {{ $_.Name -eq $name }} | Select-Object -First 1
+if ($vc -and $vc.PNPDeviceID) {{
+  $id = $vc.PNPDeviceID.Replace('\','\\')
+  $dev = Get-CimInstance Win32_PnPEntity -Filter "PNPDeviceID='$id'"
+  if ($dev) {{
+    $max = 0
+    Get-CimAssociatedInstance -InputObject $dev -ResultClassName Win32_DeviceMemoryAddress | ForEach-Object {{
+      $sz = [math]::Round((([uint64]$_.EndingAddress - [uint64]$_.StartingAddress) + 1) / 1MB)
+      if ($sz -gt $max) {{ $max = $sz }}
+    }}
+    if ($max -gt 0) {{ $out.largestBarMb = [int64]$max }}
+  }}
+}}
+
+$out | ConvertTo-Json -Compress
+"#
+        );
+
+        let Ok(out) = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        else {
+            return;
+        };
+        if !out.status.success() {
+            return;
+        }
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let Ok(probe) = serde_json::from_str::<GpuProbe>(stdout.trim()) else { return };
+
+        if info.vbios.is_none() {
+            info.vbios = probe.vbios.filter(|s| !s.trim().is_empty());
+        }
+        if info.rebar_enabled.is_none() {
+            let aperture = probe
+                .largest_bar_mb
+                .map(|bar| rebar_from_aperture(bar, info.vram_mb));
+            let is_amd = info.gpu_vendor.as_deref() == Some("AMD");
+            info.rebar_enabled = match (is_amd, probe.rebar_control_mode, aperture) {
+                // The PCI window Windows reports often stays at 256 MiB on AMD even when Smart Access
+                // Memory is active, so the driver's own ReBAR control setting is authoritative there.
+                (true, Some(_), Some(true)) => Some(true),
+                (true, Some(mode), _) => Some(mode != 0),
+                (true, None, Some(true)) => Some(true),
+                // AMD with no driver setting and a small window: genuinely unknown, don't claim "off".
+                (true, None, _) => None,
+                (false, _, ap) => ap,
+            };
+        }
+    }
     pub fn populate_cim_metadata(info: &mut DetectedSystemInfo) {
         let script = r#"
 $ErrorActionPreference = 'SilentlyContinue'
 $out = [ordered]@{}
 
-$gpus = Get-CimInstance Win32_VideoController | Where-Object {
-  $_.Name -and $_.Name -notmatch 'Microsoft Basic Display|Indirect Display|Virtual'
+$classKey = 'HKLM:\SYSTEM\ControlSet001\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
+$regProps = @(Get-ChildItem $classKey -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue })
+
+# Dedicated VRAM in bytes: registry qwMemorySize (64-bit, accurate) with the 32-bit AdapterRAM as fallback.
+function Get-GpuMemBytes($g) {
+  $best = [uint64]0
+  foreach ($rp in $regProps) {
+    if ($rp.DriverDesc -and $rp.DriverDesc -eq $g.Name -and $rp.'HardwareInformation.qwMemorySize') {
+      $val = $rp.'HardwareInformation.qwMemorySize'
+      if ($val -is [byte[]]) { $q = [BitConverter]::ToUInt64($val, 0) } else { $q = [uint64]$val }
+      if ($q -gt $best) { $best = $q }
+    }
+  }
+  if ($best -eq 0 -and $g.AdapterRAM -gt 0) { $best = [uint64]$g.AdapterRAM }
+  return $best
 }
-$gpu = $gpus | Sort-Object -Property @{Expression={ if ($_.AdapterCompatibility -match 'NVIDIA|AMD|Advanced Micro Devices') { 0 } else { 1 } }} | Select-Object -First 1
+
+$gpus = @(Get-CimInstance Win32_VideoController | Where-Object {
+  $_.Name -and $_.Name -notmatch 'Microsoft Basic Display|Indirect Display|Virtual'
+} | ForEach-Object { $_ | Add-Member -NotePropertyName MemBytes -NotePropertyValue (Get-GpuMemBytes $_) -PassThru })
+# Always pick the GPU with the most dedicated memory (so a discrete card beats an iGPU); ties prefer NVIDIA/AMD.
+$gpu = $gpus | Sort-Object -Property @{Expression={ $_.MemBytes }; Descending=$true}, @{Expression={ if ($_.AdapterCompatibility -match 'NVIDIA|AMD|Advanced Micro Devices') { 0 } else { 1 } }; Ascending=$true} | Select-Object -First 1
 if (-not $gpu) { $gpu = Get-CimInstance Win32_VideoController | Select-Object -First 1 }
 if ($gpu) {
   $out.gpuName = [string]$gpu.Name
   $out.gpuVendor = [string]$gpu.AdapterCompatibility
   $out.driverVersion = [string]$gpu.DriverVersion
-  $qw = $null
-  Get-ChildItem 'HKLM:\SYSTEM\ControlSet001\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}' -ErrorAction SilentlyContinue | ForEach-Object {
-    $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
-    if ($p.DriverDesc -and $p.DriverDesc -eq $gpu.Name -and $p.'HardwareInformation.qwMemorySize') {
-      $val = $p.'HardwareInformation.qwMemorySize'
-      if ($val -is [byte[]]) { $qw = [BitConverter]::ToUInt64($val, 0) }
-      else { $qw = [uint64]$val }
-    }
-  }
-  if ($qw -and $qw -gt 0) { $out.vramMb = [int64][math]::Round($qw / 1MB) }
-  elseif ($gpu.AdapterRAM -and $gpu.AdapterRAM -gt 0) { $out.vramMb = [int64][math]::Round($gpu.AdapterRAM / 1MB) }
+  if ($gpu.MemBytes -and $gpu.MemBytes -gt 0) { $out.vramMb = [int64][math]::Round($gpu.MemBytes / 1MB) }
 }
 
 $bb = Get-CimInstance Win32_BaseBoard | Select-Object -First 1
@@ -416,6 +622,17 @@ mod tests {
         assert_eq!(format_display_spec(1920, 1080, 144, Some(false)), "1920x1080@144Hz SDR");
         assert_eq!(format_display_spec(2560, 1440, 240, None), "2560x1440@240Hz");
         assert_eq!(format_display_spec(1920, 1080, 0, None), "1920x1080");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rebar_aperture_heuristic() {
+        use super::windows_impl::rebar_from_aperture;
+        assert!(!rebar_from_aperture(256, Some(16384)));
+        assert!(rebar_from_aperture(16384, Some(16384)));
+        assert!(rebar_from_aperture(8192, Some(8192)));
+        assert!(!rebar_from_aperture(256, None));
+        assert!(rebar_from_aperture(4096, None));
     }
 
     #[test]

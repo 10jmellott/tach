@@ -13,6 +13,7 @@ import {
 } from '@10jmellott/ayu-radix'
 import type { TableColumn, TableRow } from '@10jmellott/ayu-radix/components/Table.vue'
 import { useBenchStore } from '@/composables/useBenchStore'
+import { presetHasRandomSeeds } from '@/utils/comfyWorkflow'
 import TelemetryChart from '@/components/TelemetryChart.vue'
 import type { RunPhase, SuitePreset } from '@/types/bench'
 
@@ -158,6 +159,7 @@ const metricsColumns: TableColumn[] = [
   { key: 'iteration', label: 'Iteration', mono: true },
   { key: 'primary', label: 'Primary Metric', mono: true },
   { key: 'secondary', label: 'Secondary / Efficiency', mono: true },
+  { key: 'clocks', label: 'Clocks', mono: true },
   { key: 'tempPower', label: 'Temp / Power', mono: true },
 ]
 
@@ -197,11 +199,13 @@ const metricsRows = computed<TableRow[]>(() => {
             ? `${latestRun.efficiencyValue.toFixed(2)} ${latestRun.efficiencyLabel}`
             : '-'
 
+      const benchTotalIterations =
+        b.moduleType === 'comfyui' && !presetHasRandomSeeds(b.configJson) ? 1 : totalIterations.value
       const iteration = isActive
-        ? `${store.orchestratorState.iteration}/${totalIterations.value}`
+        ? `${store.orchestratorState.iteration}/${benchTotalIterations}`
         : latestRun
-          ? `${latestRun.iterationIndex}/${totalIterations.value}`
-          : `0/${totalIterations.value}`
+          ? `${latestRun.iterationIndex}/${benchTotalIterations}`
+          : `0/${benchTotalIterations}`
 
       return {
         id: b.id,
@@ -210,6 +214,10 @@ const metricsRows = computed<TableRow[]>(() => {
         iteration,
         primary,
         secondary,
+        clocks:
+          isActive && store.latestTelemetry
+            ? `${store.latestTelemetry.coreClockMhz.toFixed(0)} / ${store.latestTelemetry.memClockMhz.toFixed(0)} MHz`
+            : '-',
         tempPower:
           isActive && store.latestTelemetry
             ? `${store.latestTelemetry.gpuTempC.toFixed(1)}°C / ${store.latestTelemetry.powerW.toFixed(0)}W`
@@ -299,7 +307,11 @@ async function handleAbort() {
       <div class="gbs-card-head">
         <h2 class="gbs-section-title">Progress</h2>
         <span class="gbs-muted-sm tabular-nums">
-          Iteration {{ store.orchestratorState.iteration }}/{{ totalIterations }}
+          Iteration {{ store.orchestratorState.iteration }}/{{
+            activeBenchmark?.moduleType === 'comfyui' && !presetHasRandomSeeds(activeBenchmark.configJson)
+              ? 1
+              : totalIterations
+          }}
         </span>
       </div>
 
@@ -331,7 +343,7 @@ async function handleAbort() {
       <div class="gbs-card-head">
         <h2 class="gbs-section-title">Run Metrics</h2>
         <span class="gbs-muted-sm tabular-nums">
-          {{ store.latestTelemetry?.gpuTempC.toFixed(1) ?? '--' }}°C core · {{ store.latestTelemetry?.hotspotTempC.toFixed(0) ?? '--' }}°C hotspot · {{ store.latestTelemetry?.powerW.toFixed(0) ?? '--' }}W
+          {{ store.latestTelemetry?.gpuTempC.toFixed(1) ?? '--' }}°C core · {{ store.latestTelemetry?.hotspotTempC.toFixed(0) ?? '--' }}°C hotspot · {{ store.latestTelemetry?.coreClockMhz.toFixed(0) ?? '--' }} MHz core · {{ store.latestTelemetry?.memClockMhz.toFixed(0) ?? '--' }} MHz mem · {{ store.latestTelemetry?.powerW.toFixed(0) ?? '--' }}W
         </span>
       </div>
       <AyuTable :columns="metricsColumns" :rows="metricsRows" compact striped />
@@ -409,7 +421,7 @@ async function handleAbort() {
       <div class="gbs-card-head">
         <div>
           <h2 class="gbs-section-title">Image Generation Benchmarks (ComfyUI)</h2>
-          <p class="gbs-muted-sm">Measures image generation time, iterations per second, and peak VRAM usage.</p>
+          <p class="gbs-muted-sm">Measures image generation time, iterations per second, and peak VRAM usage. Uses the configured iteration count when a seed is randomized; otherwise runs 1 iteration because ComfyUI caches outputs internally.</p>
         </div>
         <AyuButton size="sm" variant="ghost" @click="store.setActiveView('suite')">
           Configure

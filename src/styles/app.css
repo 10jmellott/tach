@@ -424,3 +424,8 @@
     gap: var(--space-4);
   }
 }
+
+/* Benchmark editor dialog: 2x default AyuDialog width (460px -> 920px) */
+.ayu-dialog-backdrop .ayu-dialog-panel:has(.gbs-editor-body) {
+  width: min(920px, 100%);
+}

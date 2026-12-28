@@ -8,10 +8,14 @@ const props = withDefaults(
     samples: TelemetrySample[]
     title?: string
     height?: number
+    startLabel?: string
+    endLabel?: string
   }>(),
   {
     title: 'Synchronized Telemetry Time-Series',
     height: 240,
+    startLabel: '-60s',
+    endLabel: 'Now',
   }
 )
 
@@ -118,8 +122,8 @@ const hoverX = computed(() => {
 
         <text :x="PAD_L - 6" :y="PAD_T + 4" class="gbs-chart__axis" text-anchor="end">100%</text>
         <text :x="PAD_L - 6" :y="PAD_T + chartH" class="gbs-chart__axis" text-anchor="end">0%</text>
-        <text :x="PAD_L" :y="height - 6" class="gbs-chart__axis">-60s</text>
-        <text :x="W - PAD_R" :y="height - 6" class="gbs-chart__axis" text-anchor="end">Now</text>
+        <text :x="PAD_L" :y="height - 6" class="gbs-chart__axis">{{ startLabel }}</text>
+        <text :x="W - PAD_R" :y="height - 6" class="gbs-chart__axis" text-anchor="end">{{ endLabel }}</text>
       </svg>
 
       <div class="gbs-chart__legend tabular-nums">

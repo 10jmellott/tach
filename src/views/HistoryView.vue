@@ -1,11 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   AyuBadge,
   AyuButton,
   AyuCard,
-  AyuCode,
-  AyuDataList,
   AyuDialog,
   AyuIcon,
   AyuInput,
@@ -14,10 +12,10 @@ import {
   AyuTable,
   useToast,
 } from '@10jmellott/ayu-radix'
-import type { DataListItem } from '@10jmellott/ayu-radix/components/DataList.vue'
 import type { TableColumn, TableRow } from '@10jmellott/ayu-radix/components/Table.vue'
 import { useBenchStore } from '@/composables/useBenchStore'
-import type { RunDetail, RunListItem } from '@/types/bench'
+import RunDetailPage from '@/views/RunDetailPage.vue'
+import { groupRuns, type RunGroup } from '@/utils/runGroups'
 import { downloadTextFile, exportProfileReport, profileSlug, type ProfileExportFormat } from '@/utils/profileExport'
 
 const store = useBenchStore()
@@ -28,8 +26,7 @@ const moduleFilter = ref('all')
 const profileFilter = ref('active')
 const unstableOnly = ref(false)
 
-const drawerOpen = ref(false)
-const detail = ref<RunDetail | null>(null)
+const selectedGroupId = ref<string | null>(null)
 const deletingRun = ref(false)
 
 const importOpen = ref(false)
@@ -73,6 +70,7 @@ const cols: TableColumn[] = [
   { key: 'timestamp', label: 'Started (UTC)', mono: true },
   { key: 'profileLabel', label: 'Profile' },
   { key: 'presetId', label: 'Preset', mono: true },
+  { key: 'iterations', label: 'Iterations', mono: true },
   { key: 'moduleType', label: 'Module', mono: true },
   { key: 'metric', label: 'Result', mono: true },
   { key: 'efficiency', label: 'Efficiency', mono: true },
@@ -97,83 +95,55 @@ const filteredRuns = computed(() =>
   })
 )
 
+const filteredGroups = computed(() => groupRuns(filteredRuns.value))
+
+const selectedGroup = computed<RunGroup | null>(
+  () => groupRuns(store.runs).find((g) => g.id === selectedGroupId.value) ?? null
+)
+
+watch(
+  [() => store.pendingRunId, () => store.runs],
+  ([runId]) => {
+    if (!runId) return
+    const match = groupRuns(store.runs).find((g) => g.runs.some((r) => r.id === runId))
+    if (match) {
+      selectedGroupId.value = match.id
+      store.pendingRunId = null
+    }
+  },
+  { immediate: true }
+)
+
 const rows = computed(() =>
-  filteredRuns.value.map((r: RunListItem) => ({
-    id: r.id,
-    timestamp: r.startedAtUtc.slice(0, 19).replace('T', ' '),
-    profileLabel: r.profileLabel,
-    presetId: r.presetId,
-    moduleType: r.moduleType === 'comfyui' ? 'IMG' : r.moduleType.toUpperCase(),
-    metric: r.primaryMetricValue != null ? `${r.primaryMetricValue.toFixed(2)} ${r.primaryMetricLabel}` : '—',
-    efficiency: r.efficiencyValue != null ? `${r.efficiencyValue.toFixed(2)} ${r.efficiencyLabel}` : '—',
-    cv: r.cvPct != null ? `${r.cvPct.toFixed(1)}%` : '—',
-    unstable: r.cvPct != null && r.cvPct > 5,
-    status: r.status.toUpperCase(),
+  filteredGroups.value.map((g: RunGroup) => ({
+    id: g.id,
+    timestamp: g.startedAtUtc.slice(0, 19).replace('T', ' '),
+    profileLabel: g.profileLabel,
+    presetId: g.presetId,
+    iterations: String(g.runs.length),
+    moduleType: g.moduleType === 'comfyui' ? 'IMG' : g.moduleType.toUpperCase(),
+    metric: g.primaryMedian != null ? `${g.primaryMedian.toFixed(2)} ${g.primaryMetricLabel} (median)` : '—',
+    efficiency: g.efficiencyMedian != null ? `${g.efficiencyMedian.toFixed(2)} ${g.efficiencyLabel}` : '—',
+    cv: g.cvPct != null ? `${g.cvPct.toFixed(1)}%` : '—',
+    unstable: g.cvPct != null && g.cvPct > 5,
+    status: g.status.toUpperCase(),
   }))
 )
 
-const detailSummaryItems = computed<DataListItem[]>(() => {
-  if (!detail.value) return []
-  const d = detail.value
-  const p = d.profile
-  const items: DataListItem[] = [
-    { label: 'Run ID', value: d.run.id, mono: true, copyable: true },
-    { label: 'Profile', value: p.label },
-    { label: 'GPU', value: `${p.gpuName} (${Math.round(p.vramMb / 1024)} GB ${p.gpuMemoryType ?? ''}, FP8:${p.gpuFp8Native ? 'Yes' : 'No'})` },
-    { label: 'GPU Arch / PCIe', value: `${p.gpuArchitecture ?? '—'} · ${p.gpuPcieInterface ?? '—'} · ${p.gpuTdpW ?? '?'}W`, mono: true },
-    { label: 'CPU', value: `${p.cpuName}${p.cpuCores ? ` (${p.cpuCores}C/${p.cpuThreads ?? '?'}T` : ''}${p.cpuSocket ? `, ${p.cpuSocket})` : p.cpuCores ? ')' : ''}` },
-    { label: 'Chipset / Board', value: `${p.chipsetName ?? '—'} · ${p.motherboardModel ?? '—'}${p.biosVersion ? ` (BIOS ${p.biosVersion})` : ''}` },
-    { label: 'System RAM', value: `${p.ramGb} GB ${p.ramType ?? ''} @ ${p.ramSpeedMts ?? '?'} MT/s${p.ramTimings ? ` · ${p.ramTimings}` : ''}${p.ramEcc ? ' · ECC' : ''}`, mono: true },
-    { label: 'Storage / PSU', value: `${p.storageSpec ?? '—'} · ${p.psuSpec ?? '—'}` },
-    { label: 'OS / Cooling', value: `${p.osVersion ?? '—'} · ${p.chassisCooling ?? '—'}` },
-    { label: 'Preset', value: `${d.preset.id} (${d.preset.presetName})` },
-    { label: 'Status', value: d.run.status.toUpperCase(), badgeTone: d.run.status === 'completed' ? 'success' : 'warning' },
-    { label: 'Idle Baseline', value: `${d.run.idleTempC?.toFixed(1) ?? '--'}°C · ${d.run.idlePowerW?.toFixed(1) ?? '--'}W`, mono: true },
-  ]
-  if (d.llmSamples[0]) {
-    const s = d.llmSamples[0]
-    items.push(
-      { label: 'Backend / Quant', value: `${s.backendTag} · ${s.quantLabel}`, mono: true },
-      { label: 'TTFT / TPOT p95', value: `${s.ttftMs.toFixed(1)} ms / ${s.tpotP95Ms.toFixed(1)} ms`, mono: true },
-      { label: 'Output SHA-256', value: s.outputSha256.slice(0, 16) + '…', mono: true, copyable: true }
-    )
-  }
-  if (d.comfyuiSamples[0]) {
-    const s = d.comfyuiSamples[0]
-    items.push(
-      { label: 'Workflow Hash', value: s.workflowHash, mono: true },
-      { label: 'Wall / Energy', value: `${s.wallTimeS.toFixed(2)}s · ${s.energyWh.toFixed(3)} Wh`, mono: true },
-      { label: 'SSIM Score', value: s.ssimScore != null ? s.ssimScore.toFixed(3) : '—', mono: true }
-    )
-  }
-  if (d.gamingCaptures[0]) {
-    const g = d.gamingCaptures[0]
-    items.push(
-      { label: '1% / 0.1% Lows', value: `${g.low1pctFps.toFixed(1)} / ${g.low01pctFps.toFixed(1)} FPS`, mono: true },
-      { label: 'GPU Busy / Hitches', value: `${g.gpuBusyPct.toFixed(1)}% · ${g.stutterCount} hitches`, mono: true },
-      { label: 'Raw CSV Path', value: g.rawCsvPath, mono: true, copyable: true }
-    )
-  }
-  return items
-})
-
-async function onRowClick(row: TableRow) {
-  detail.value = await store.getRunDetail(row.id)
-  drawerOpen.value = true
+function onRowClick(row: TableRow) {
+  selectedGroupId.value = row.id
 }
 
 async function handleDeleteRun() {
-  if (!detail.value || deletingRun.value) return
+  const g = selectedGroup.value
+  if (!g || deletingRun.value) return
   deletingRun.value = true
   try {
-    const runId = detail.value.run.id
-    const label = detail.value.preset.presetName
-    await store.deleteRun(runId)
-    drawerOpen.value = false
-    detail.value = null
+    for (const r of g.runs) await store.deleteRun(r.id)
+    selectedGroupId.value = null
     toast.push({
       title: 'Run deleted',
-      description: `Removed run for ${label} from history.`,
+      description: `Removed ${g.runs.length} iteration(s) of ${g.presetName} from history.`,
       variant: 'info',
     })
   } catch (err) {
@@ -239,6 +209,14 @@ async function handleImportCsv() {
 
 <template>
   <section class="gbs-stack">
+    <RunDetailPage
+      v-if="selectedGroup"
+      :group="selectedGroup"
+      :deleting="deletingRun"
+      @back="selectedGroupId = null"
+      @delete="handleDeleteRun"
+    />
+    <template v-else>
     <div class="gbs-page-head">
       <div class="gbs-page-title-group">
         <h1 class="gbs-page-title">Results &amp; Run History</h1>
@@ -275,8 +253,8 @@ async function handleImportCsv() {
 
     <AyuCard variant="elevated" padding="lg">
       <div class="gbs-card-head">
-        <h2 class="gbs-section-title">Recorded Runs ({{ filteredRuns.length }})</h2>
-        <span class="gbs-muted-sm">Click any row to inspect platform snapshot, hashes, and artifacts.</span>
+        <h2 class="gbs-section-title">Recorded Runs ({{ filteredGroups.length }})</h2>
+        <span class="gbs-muted-sm">Iterations of the same run are combined. Click a row for the full report.</span>
       </div>
 
       <div v-if="rows.length" class="gbs-table-region" tabindex="0" role="region" aria-label="Recorded benchmark runs">
@@ -302,40 +280,7 @@ async function handleImportCsv() {
       </div>
       <p v-else class="gbs-muted-sm">No runs match the current filter criteria.</p>
     </AyuCard>
-
-    <AyuDialog
-      v-model="drawerOpen"
-      variant="drawer"
-      :title="detail ? `${detail.preset.id} — Run Detail` : 'Run Detail'"
-      :description="detail ? `${detail.profile.label} · Iteration #${detail.run.iterationIndex}` : undefined"
-    >
-      <div v-if="detail" class="gbs-stack">
-        <AyuDataList :items="detailSummaryItems" orientation="horizontal" size="2" />
-        <div class="gbs-stack-sm">
-          <h3 class="gbs-section-title">Locked Preset Config Snapshot</h3>
-          <AyuCode block size="sm">{{ detail.preset.configJson }}</AyuCode>
-        </div>
-      </div>
-
-      <template #footer>
-        <div class="gbs-actions" style="justify-content: space-between; width: 100%">
-          <AyuButton
-            v-if="detail"
-            variant="destructive"
-            :loading="deletingRun"
-            @click="handleDeleteRun"
-          >
-            <AyuIcon name="trash" size="sm" />
-            Delete Run
-          </AyuButton>
-          <span v-else />
-          <AyuButton variant="ghost" @click="drawerOpen = false">
-            <AyuIcon name="close" size="sm" />
-            Close
-          </AyuButton>
-        </div>
-      </template>
-    </AyuDialog>
+    </template>
 
     <AyuDialog
       v-model="importOpen"
