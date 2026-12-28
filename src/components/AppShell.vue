@@ -13,6 +13,7 @@ import {
 import type { AyuAppearance } from '@10jmellott/ayu-radix'
 import { useBenchStore } from '@/composables/useBenchStore'
 import { isNativeRasterPreset } from '@/utils/gamingBench'
+import { formatRunPhase } from '@/utils/labels'
 import type { ViewId } from '@/types/bench'
 import TachLogo from '@/components/TachLogo.vue'
 
@@ -421,8 +422,8 @@ const phaseTone = computed(() => {
         </div>
 
         <div class="gbs-status-bar__right">
-          <AyuBadge :tone="phaseTone" variant="soft" mono>
-            {{ store.orchestratorState.phase.toUpperCase() }}
+          <AyuBadge :tone="phaseTone" variant="soft">
+            {{ formatRunPhase(store.orchestratorState.phase) }}
           </AyuBadge>
           <span class="gbs-status-item">Local only</span>
         </div>

@@ -20,6 +20,7 @@ import { bridge } from '@/services/tauriBridge'
 import TelemetryChart from '@/components/TelemetryChart.vue'
 import type { ArtifactPreviewPayload, RunDetail } from '@/types/bench'
 import { maxOf, median, minOf, runEnergyWh, type RunGroup } from '@/utils/runGroups'
+import { formatRunStatus } from '@/utils/labels'
 
 const props = defineProps<{ group: RunGroup; deleting?: boolean }>()
 const emit = defineEmits<{ back: []; delete: [] }>()
@@ -281,7 +282,7 @@ const iterRows = computed(() =>
       eff: item?.efficiencyValue != null ? `${item.efficiencyValue.toFixed(2)} ${item.efficiencyLabel}` : '—',
       energy: e != null ? `${e.toFixed(2)} Wh` : '—',
       cost: fmtCost(e != null ? (e / 1000) * rateNum.value : null),
-      status: d.run.status.toUpperCase(),
+      status: d.run.status,
     }
   })
 )
@@ -400,7 +401,7 @@ const detailItems = computed<DataListItem[]>(() => {
     { label: 'Module', value: g.moduleType.toUpperCase(), mono: true },
     { label: 'Started', value: g.startedAtUtc.slice(0, 19).replace('T', ' ') + ' UTC', mono: true },
     { label: 'Ended', value: g.endedAtUtc ? g.endedAtUtc.slice(0, 19).replace('T', ' ') + ' UTC' : '—', mono: true },
-    { label: 'Status', value: g.status.toUpperCase(), badgeTone: g.status === 'completed' ? 'success' : 'warning' },
+    { label: 'Status', value: formatRunStatus(g.status), badgeTone: g.status === 'completed' ? 'success' : 'warning' },
     { label: 'Idle Baseline', value: `${fmt(d.run.idleTempC)}°C · ${fmt(d.run.idlePowerW)}W`, mono: true },
     { label: 'Profile', value: p.label },
     { label: 'GPU', value: `${p.gpuName} (${Math.round(p.vramMb / 1024)} GB ${p.gpuMemoryType ?? ''}, FP8:${p.gpuFp8Native ? 'Yes' : 'No'})` },
@@ -518,7 +519,9 @@ const detailItems = computed<DataListItem[]>(() => {
         <div class="gbs-table-region" tabindex="0" role="region" aria-label="Run iterations">
           <AyuTable :columns="iterCols" :rows="iterRows" compact striped>
             <template #cell-status="{ value }">
-              <AyuBadge :tone="value === 'COMPLETED' ? 'success' : 'error'" variant="soft" mono>{{ value }}</AyuBadge>
+              <AyuBadge :tone="value === 'completed' ? 'success' : 'error'" variant="soft">
+                {{ formatRunStatus(String(value)) }}
+              </AyuBadge>
             </template>
           </AyuTable>
         </div>

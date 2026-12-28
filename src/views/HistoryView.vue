@@ -18,6 +18,7 @@ import RunDetailPage from '@/views/RunDetailPage.vue'
 import { groupRuns, type RunGroup } from '@/utils/runGroups'
 import { downloadTextFile, exportProfileReport, profileSlug, type ProfileExportFormat } from '@/utils/profileExport'
 import { isNativeRasterPreset } from '@/utils/gamingBench'
+import { formatRunStatus } from '@/utils/labels'
 
 const store = useBenchStore()
 const toast = useToast()
@@ -88,9 +89,8 @@ const cols: TableColumn[] = [
   { key: 'profileLabel', label: 'Profile' },
   { key: 'presetId', label: 'Preset', mono: true },
   { key: 'iterations', label: 'Iterations', mono: true },
-  { key: 'moduleType', label: 'Module', mono: true },
+  { key: 'moduleType', label: 'Module' },
   { key: 'metric', label: 'Result', mono: true },
-  { key: 'low1pct', label: '1% Low', mono: true },
   { key: 'efficiency', label: 'Efficiency', mono: true },
   { key: 'cv', label: 'CV%', mono: true },
   { key: 'status', label: 'Status' },
@@ -141,13 +141,25 @@ const rows = computed(() =>
     iterations: String(g.runs.length),
     moduleType: g.moduleType === 'comfyui' ? 'IMG' : g.moduleType.toUpperCase(),
     metric: g.primaryMedian != null ? `${g.primaryMedian.toFixed(2)} ${g.primaryMetricLabel} (median)` : '—',
-    low1pct: g.low1pctMedian != null ? `${g.low1pctMedian.toFixed(1)} FPS` : '—',
     efficiency: g.efficiencyMedian != null ? `${g.efficiencyMedian.toFixed(2)} ${g.efficiencyLabel}` : '—',
     cv: g.cvPct != null ? `${g.cvPct.toFixed(1)}%` : '—',
     unstable: g.cvPct != null && g.cvPct > 5,
-    status: g.status.toUpperCase(),
+    status: g.status,
   }))
 )
+
+function moduleBadgeTone(moduleType: string): 'info' | 'primary' | 'success' | 'neutral' {
+  switch (moduleType) {
+    case 'LLM':
+      return 'info'
+    case 'IMG':
+      return 'primary'
+    case 'GAMING':
+      return 'success'
+    default:
+      return 'neutral'
+  }
+}
 
 function onRowClick(row: TableRow) {
   selectedGroupId.value = row.id
@@ -304,14 +316,19 @@ async function handleImportCsv() {
           interactive
           @row-click="onRowClick"
         >
+          <template #cell-moduleType="{ value }">
+            <AyuBadge :tone="moduleBadgeTone(String(value))" variant="soft" mono>
+              {{ value }}
+            </AyuBadge>
+          </template>
           <template #cell-cv="{ row, value }">
             <AyuBadge :tone="row.unstable ? 'warning' : 'success'" variant="soft" mono>
               {{ row.unstable ? `⚠ ${value}` : value }}
             </AyuBadge>
           </template>
           <template #cell-status="{ value }">
-            <AyuBadge :tone="value === 'COMPLETED' ? 'success' : 'error'" variant="soft" mono>
-              {{ value }}
+            <AyuBadge :tone="value === 'completed' ? 'success' : 'error'" variant="soft">
+              {{ formatRunStatus(String(value)) }}
             </AyuBadge>
           </template>
         </AyuTable>

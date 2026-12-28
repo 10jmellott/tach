@@ -15,6 +15,7 @@ import type { TableColumn, TableRow } from '@10jmellott/ayu-radix/components/Tab
 import { useBenchStore } from '@/composables/useBenchStore'
 import { presetHasRandomSeeds } from '@/utils/comfyWorkflow'
 import { apiLabel, formatUpscalerBadge, isNativeRasterPreset, parseNativeBenchConfig, sceneLabel } from '@/utils/gamingBench'
+import { formatRunPhase } from '@/utils/labels'
 import TelemetryChart from '@/components/TelemetryChart.vue'
 import type { RunPhase, SuitePreset } from '@/types/bench'
 
@@ -60,14 +61,14 @@ const selectedIds = computed(() => [
 ])
 
 const PHASES: { id: RunPhase; label: string }[] = [
-  { id: 'idle', label: 'IDLE' },
-  { id: 'preflight', label: 'PREFLIGHT' },
-  { id: 'idle_baseline', label: 'BASELINE' },
-  { id: 'warmup_run', label: 'WARMUP' },
-  { id: 'cooldown_gate', label: 'COOLDOWN' },
-  { id: 'measured_run', label: 'MEASURE' },
-  { id: 'finalize', label: 'FINALIZE' },
-  { id: 'complete', label: 'COMPLETE' },
+  { id: 'idle', label: 'Idle' },
+  { id: 'preflight', label: 'Preflight' },
+  { id: 'idle_baseline', label: 'Baseline' },
+  { id: 'warmup_run', label: 'Warmup' },
+  { id: 'cooldown_gate', label: 'Cooldown' },
+  { id: 'measured_run', label: 'Measure' },
+  { id: 'finalize', label: 'Finalize' },
+  { id: 'complete', label: 'Complete' },
 ]
 
 function parseConfig(p: SuitePreset): Record<string, unknown> {
@@ -483,7 +484,7 @@ const benchmarkHighlightMetrics = computed<HighlightMetric[]>(() => {
       label: 'Iteration Elapsed',
       value: estimatedDurations.value.iterElapsedMs != null ? (estimatedDurations.value.iterElapsedMs / 1000).toFixed(1) : '--',
       unit: 's',
-      meta: st.phase.toUpperCase(),
+      meta: formatRunPhase(st.phase),
       tone: 'neutral',
     })
   }
@@ -717,10 +718,10 @@ const metricsRows = computed<TableRow[]>(() => {
         .sort((a, z) => z.startedAtUtc.localeCompare(a.startedAtUtc))[0]
 
       const status = isActive
-        ? store.orchestratorState.phase.toUpperCase()
+        ? formatRunPhase(store.orchestratorState.phase)
         : latestRun
-          ? 'DONE'
-          : 'QUEUED'
+          ? 'Done'
+          : 'Queued'
 
       const primary =
         isActive && b.moduleType === 'llm' && store.orchestratorState.latestDecodeTps != null
@@ -836,8 +837,8 @@ async function handleAbort() {
         </p>
       </div>
       <div class="gbs-actions">
-        <AyuBadge :tone="statusTone" variant="soft" mono>
-          {{ store.orchestratorState.phase.toUpperCase() }}
+        <AyuBadge :tone="statusTone" variant="soft">
+          {{ formatRunPhase(store.orchestratorState.phase) }}
         </AyuBadge>
         <AyuButton variant="destructive" @click="handleAbort">
           <AyuIcon name="close" size="sm" />
@@ -911,8 +912,8 @@ async function handleAbort() {
     <AyuCard variant="elevated" padding="lg" data-testid="results-so-far-card">
       <div class="gbs-card-head">
         <h2 class="gbs-section-title">Benchmark Results So Far</h2>
-        <AyuBadge :tone="store.orchestratorState.phase === 'measured_run' ? 'info' : statusTone" variant="soft" mono>
-          {{ store.orchestratorState.phase === 'measured_run' ? 'LIVE MEASURING' : store.orchestratorState.phase.toUpperCase() }}
+        <AyuBadge :tone="store.orchestratorState.phase === 'measured_run' ? 'info' : statusTone" variant="soft">
+          {{ store.orchestratorState.phase === 'measured_run' ? 'Live Measuring' : formatRunPhase(store.orchestratorState.phase) }}
         </AyuBadge>
       </div>
       <div class="gbs-grid-4">
@@ -1024,7 +1025,7 @@ async function handleAbort() {
           Select the benchmarks to run on this machine and set the iteration count.
         </p>
       </div>
-      <AyuBadge tone="neutral" variant="soft" mono>IDLE</AyuBadge>
+      <AyuBadge tone="neutral" variant="soft">Idle</AyuBadge>
     </div>
 
     <AyuCard variant="elevated" padding="md">
