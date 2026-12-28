@@ -1464,7 +1464,7 @@ describe('Tach UI & Design System Contracts', () => {
     expect(etaIter.exists()).toBe(true)
     expect(etaAll.exists()).toBe(true)
     expect(etaIter.text()).toBe('4s')
-    expect(etaAll.text()).toBe('12s')
+    expect(etaAll.text()).toBe('13s')
 
     // Benchmark results so far highlight live decode speed and TTFT
     const resultsCard = wrapper.find('[data-testid="results-so-far-card"]')

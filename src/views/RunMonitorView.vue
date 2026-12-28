@@ -251,14 +251,13 @@ const totalVramMb = computed(() => {
 
 const activeSessionCompletedRuns = computed(() => {
   const presetId = store.orchestratorState.presetId
-  if (!presetId) return []
   const startedAt = store.runStartedAtMs
+  if (!presetId || startedAt === null) return []
   return store.activeProfileRuns
     .filter((r) => !r.isWarmup && r.presetId === presetId && r.status === 'completed')
     .filter((r) => {
-      if (startedAt === null) return true
       const ts = Date.parse(r.startedAtUtc)
-      return Number.isFinite(ts) ? ts >= startedAt - 2000 : true
+      return Number.isFinite(ts) && ts >= startedAt - 2000
     })
     .sort((a, z) => a.iterationIndex - z.iterationIndex)
 })
@@ -323,7 +322,9 @@ const estimatedDurations = computed(() => {
         : st.phase === 'measured_run' || st.phase === 'cooldown_gate'
           ? Math.max(0, totalIters - currentIterNum)
           : Math.max(0, totalIters - 1)
-    allItersRemainingMs = currentIterRemainingMs + remainingWholeIters * estSingleIterMs
+    const cooldownGateMs = st.dryRun ? 500 : 1200
+    allItersRemainingMs =
+      currentIterRemainingMs + remainingWholeIters * (estSingleIterMs + cooldownGateMs)
     if (runElapsedMs !== null) {
       allItersTotalMs = runElapsedMs + allItersRemainingMs
     } else {

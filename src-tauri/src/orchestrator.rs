@@ -569,6 +569,7 @@ pub fn start_benchmark_run(
                                         st.latest_frame_time_ms = Some(result.p50_ms);
                                         st.current_step = bench_cfg.duration_s;
                                         st.total_steps = bench_cfg.duration_s;
+                                        st.progress_pct = (25.0 + (iter as f64 / total_iterations as f64) * 65.0).min(94.0);
                                         st.updated_at_utc = Utc::now().to_rfc3339();
                                         orch.emit_state(&app, st.clone());
 
