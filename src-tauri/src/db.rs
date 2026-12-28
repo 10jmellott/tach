@@ -1564,7 +1564,8 @@ impl Database {
                         (SELECT wall_time_s FROM comfyui_samples WHERE run_id = r.id LIMIT 1),
                         (SELECT energy_wh FROM comfyui_samples WHERE run_id = r.id LIMIT 1),
                         (SELECT avg_fps FROM gaming_captures WHERE run_id = r.id LIMIT 1),
-                        (SELECT fps_per_watt FROM gaming_captures WHERE run_id = r.id LIMIT 1)
+                        (SELECT fps_per_watt FROM gaming_captures WHERE run_id = r.id LIMIT 1),
+                        (SELECT low_1pct_fps FROM gaming_captures WHERE run_id = r.id LIMIT 1)
                  FROM benchmark_runs r
                  JOIN hardware_profiles hp ON hp.id = r.profile_id
                  JOIN suite_presets sp ON sp.id = r.preset_id
@@ -1582,6 +1583,7 @@ impl Database {
                 let comfy_wh: Option<f64> = r.get(15)?;
                 let game_fps: Option<f64> = r.get(16)?;
                 let game_eff: Option<f64> = r.get(17)?;
+                let game_low_1pct: Option<f64> = r.get(18)?;
 
                 let (primary_label, primary_val, eff_label, eff_val) = match module_type {
                     ModuleType::Llm => {
@@ -1603,6 +1605,12 @@ impl Database {
                     ),
                 };
 
+                let low_1pct_fps = if module_type == ModuleType::Gaming {
+                    game_low_1pct
+                } else {
+                    None
+                };
+
                 Ok(RunListItem {
                     id: r.get(0)?,
                     profile_id: r.get(1)?,
@@ -1617,6 +1625,7 @@ impl Database {
                     ended_at_utc: r.get(10)?,
                     primary_metric_label: primary_label,
                     primary_metric_value: primary_val,
+                    low_1pct_fps,
                     efficiency_label: eff_label,
                     efficiency_value: eff_val,
                     cv_pct: None,
@@ -1995,6 +2004,30 @@ impl Database {
                 eff_deltas.push(eff_delta_pct);
             }
 
+            let (baseline_low_1pct_fps, challenger_low_1pct_fps) =
+                if preset.module_type == ModuleType::Gaming {
+                    let collect_lows = |profile_id: &str| -> Option<f64> {
+                        let vals: Vec<f64> = runs
+                            .iter()
+                            .filter(|r| {
+                                r.profile_id == profile_id
+                                    && r.preset_id == preset.id
+                                    && !r.is_warmup
+                                    && r.status == RunStatus::Completed
+                            })
+                            .filter_map(|r| r.low_1pct_fps)
+                            .collect();
+                        if vals.is_empty() {
+                            None
+                        } else {
+                            Some(compute_stats(&vals).median)
+                        }
+                    };
+                    (collect_lows(baseline_id), collect_lows(challenger_id))
+                } else {
+                    (None, None)
+                };
+
             rows.push(PresetComparisonRow {
                 preset_id: preset.id,
                 preset_name: preset.preset_name,
@@ -2004,6 +2037,8 @@ impl Database {
                 higher_is_better,
                 baseline_median: a_stats.median,
                 challenger_median: b_stats.median,
+                baseline_low_1pct_fps,
+                challenger_low_1pct_fps,
                 abs_delta: delta.abs_delta,
                 pct_delta: delta.pct_delta,
                 speedup: delta.speedup,
@@ -2894,6 +2929,12 @@ mod tests {
             .expect("comparison row for RASTER-PBR-1080P-AUTO");
         assert_eq!(row.baseline_backend, "DirectX 12");
         assert_eq!(row.challenger_backend, "Mixed (DirectX 12 / Vulkan)");
+        assert_eq!(row.baseline_low_1pct_fps, Some(80.0));
+        assert_eq!(row.challenger_low_1pct_fps, Some(100.0));
+
+        let list = db.list_runs().unwrap();
+        let g_run = list.iter().find(|r| r.id == "auto-a-1").unwrap();
+        assert_eq!(g_run.low_1pct_fps, Some(80.0));
     }
 
     #[test]

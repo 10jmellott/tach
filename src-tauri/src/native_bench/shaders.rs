@@ -97,14 +97,14 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
 fn fs_main(f: VsOut) -> @location(0) vec4<f32> {
     let t = u.time_quality.x;
     let shell_frac = f.shell_meta.x;
-    let octaves = i32(clamp(f.shell_meta.z, 2.0, 6.0));
+    let octaves = i32(clamp(f.shell_meta.z, 2.0, 8.0));
 
     let flow_uv = f.uv * vec2<f32>(18.0, 18.0) + vec2<f32>(t * 0.25, -t * 0.18);
     var strand = 0.0;
     var amp = 0.55;
     var freq = 1.0;
     var norm_sum = 0.0;
-    for (var i: i32 = 0; i < 6; i = i + 1) {
+    for (var i: i32 = 0; i < 8; i = i + 1) {
         if (i >= octaves) {
             break;
         }
@@ -114,7 +114,8 @@ fn fs_main(f: VsOut) -> @location(0) vec4<f32> {
         amp *= 0.52;
     }
     strand = strand / max(norm_sum, 0.001);
-    let tuft = value_noise(f.uv * 48.0 + vec2<f32>(0.0, t * 0.08));
+    let tuft = value_noise(f.uv * 48.0 + vec2<f32>(0.0, t * 0.08)) * 0.65
+        + value_noise(f.uv * 96.0 - vec2<f32>(t * 0.06, t * 0.12)) * 0.35;
     let hair_height = mix(strand, tuft, 0.45);
     let threshold = pow(shell_frac, 0.72) * 0.88;
     if (shell_frac > 0.001 && hair_height < threshold) {
@@ -125,25 +126,33 @@ fn fs_main(f: VsOut) -> @location(0) vec4<f32> {
     let view_dir = normalize(u.camera_pos.xyz - f.world_pos);
     let light_dir = normalize(vec3<f32>(0.55, 0.78, 0.48));
     let half_vec = normalize(light_dir + view_dir);
+    let rim_dir = normalize(vec3<f32>(cos(t * 0.65) * 0.85, 0.35 + sin(t * 0.45) * 0.25, sin(t * 0.65) * 0.85));
+    let rim_half = normalize(rim_dir + view_dir);
 
     // Fiery magma root -> glowing orange mid -> gold tips (classic FurMark palette)
     let core_heat = mix(vec3<f32>(0.18, 0.03, 0.01), vec3<f32>(1.15, 0.28, 0.04), clamp(shell_frac * 1.4, 0.0, 1.0));
     let tip_color = vec3<f32>(1.65, 0.96, 0.24);
     let base_albedo = mix(core_heat, tip_color, smoothstep(0.32, 0.98, shell_frac));
 
-    // Self-shadowing AO + Kajiya-Kay style anisotropic fur sheen
+    // Self-shadowing AO + dual Kajiya-Kay style anisotropic fur sheen
     let ao = mix(0.24, 1.0, shell_frac);
     let n_dot_l = max(dot(n, light_dir), 0.0);
     let wrapped_diff = (dot(n, light_dir) * 0.5 + 0.5);
+    let rim_n_dot_l = max(dot(n, rim_dir), 0.0);
+    let rim_wrapped = (dot(n, rim_dir) * 0.5 + 0.5);
     let tangent_approx = normalize(cross(n, vec3<f32>(0.0, 1.0, 0.001)));
     let th = dot(tangent_approx, half_vec);
     let sin_th = sqrt(max(1.0 - th * th, 0.0));
     let aniso_spec = pow(sin_th, 18.0) * (0.25 + shell_frac * 0.75);
+    let rim_th = dot(tangent_approx, rim_half);
+    let rim_sin_th = sqrt(max(1.0 - rim_th * rim_th, 0.0));
+    let rim_aniso_spec = pow(rim_sin_th, 22.0) * (0.20 + shell_frac * 0.80);
     let fresnel = pow(1.0 - max(dot(n, view_dir), 0.0), 3.0);
 
     let emissive = vec3<f32>(1.4, 0.34, 0.05) * (1.0 - shell_frac) * (0.45 + 0.55 * sin(t * 3.0 + f.uv.x * 2.0));
-    let lit = base_albedo * ao * (0.35 + wrapped_diff * 0.95 + n_dot_l * 0.35)
-        + vec3<f32>(1.0, 0.85, 0.52) * aniso_spec * 0.85
+    let lit = base_albedo * ao * (0.32 + wrapped_diff * 0.78 + n_dot_l * 0.32 + rim_wrapped * 0.30 + rim_n_dot_l * 0.22)
+        + vec3<f32>(1.0, 0.85, 0.52) * aniso_spec * 0.78
+        + vec3<f32>(1.15, 0.62, 0.24) * rim_aniso_spec * 0.45
         + vec3<f32>(1.1, 0.45, 0.14) * fresnel * (0.4 + shell_frac * 0.8)
         + emissive * 0.38;
 
@@ -251,29 +260,41 @@ fn fs_main(f: VsOut) -> @location(0) vec4<f32> {
     let n = normalize(f.world_normal);
     let v = normalize(u.camera_pos.xyz - f.world_pos);
 
-    let micro = 0.88 + 0.12 * sin(f.uv.x * 26.0) * cos(f.uv.y * 26.0);
+    let grain = sin(f.uv.x * 52.0 + sin(f.uv.y * 18.0) * 1.4) * cos(f.uv.y * 52.0);
+    let micro = 0.85 + 0.10 * sin(f.uv.x * 26.0) * cos(f.uv.y * 26.0) + 0.05 * grain;
     let albedo = f.color_meta.xyz * micro;
-    let roughness = clamp(f.color_meta.w, 0.12, 0.92);
-    let metallic = 0.82;
+    let rough_var = 0.08 * sin(f.uv.x * 42.0) * cos(f.uv.y * 36.0 + t * 0.12) + 0.04 * grain;
+    let roughness = clamp(f.color_meta.w + rough_var, 0.10, 0.94);
+    let metallic = 0.84;
 
     var lo = vec3<f32>(0.0);
-    // Key directional light
-    lo += cook_torrance(n, v, normalize(vec3<f32>(0.6, 0.85, 0.45)), albedo, metallic, roughness, vec3<f32>(2.4, 2.2, 2.0));
+    // Two directional lights (key + cool rim)
+    lo += cook_torrance(n, v, normalize(vec3<f32>(0.6, 0.85, 0.45)), albedo, metallic, roughness, vec3<f32>(2.1, 1.95, 1.75));
+    lo += cook_torrance(n, v, normalize(vec3<f32>(-0.55, 0.45, -0.70)), albedo, metallic, roughness, vec3<f32>(0.85, 1.15, 1.55));
 
-    // Three orbiting dynamic point lights
+    // Six orbiting dynamic point lights
     let p0 = vec3<f32>(cos(t * 0.9) * 4.2, 2.2, sin(t * 0.9) * 4.2);
     let p1 = vec3<f32>(cos(t * 0.7 + 2.1) * 4.5, -1.0, sin(t * 0.7 + 2.1) * 4.5);
     let p2 = vec3<f32>(cos(-t * 0.6 + 4.2) * 3.8, 3.0, sin(-t * 0.6 + 4.2) * 3.8);
+    let p3 = vec3<f32>(cos(t * 0.55 + 1.05) * 5.2, 1.4 + sin(t * 0.8) * 0.8, sin(t * 0.55 + 1.05) * 5.2);
+    let p4 = vec3<f32>(cos(-t * 0.75 + 3.14) * 4.9, 2.8 + cos(t * 0.65) * 0.9, sin(-t * 0.75 + 3.14) * 4.9);
+    let p5 = vec3<f32>(cos(t * 0.85 + 5.24) * 3.4, -0.6 + sin(t * 0.95) * 1.1, sin(t * 0.85 + 5.24) * 3.4);
 
     let d0 = p0 - f.world_pos;
-    lo += cook_torrance(n, v, normalize(d0), albedo, metallic, roughness, vec3<f32>(14.0, 24.0, 36.0) / (dot(d0, d0) + 2.5));
+    lo += cook_torrance(n, v, normalize(d0), albedo, metallic, roughness, vec3<f32>(12.0, 21.0, 32.0) / (dot(d0, d0) + 2.5));
     let d1 = p1 - f.world_pos;
-    lo += cook_torrance(n, v, normalize(d1), albedo, metallic, roughness, vec3<f32>(38.0, 20.0, 8.0) / (dot(d1, d1) + 2.5));
+    lo += cook_torrance(n, v, normalize(d1), albedo, metallic, roughness, vec3<f32>(32.0, 17.0, 7.0) / (dot(d1, d1) + 2.5));
     let d2 = p2 - f.world_pos;
-    lo += cook_torrance(n, v, normalize(d2), albedo, metallic, roughness, vec3<f32>(22.0, 32.0, 14.0) / (dot(d2, d2) + 3.0));
+    lo += cook_torrance(n, v, normalize(d2), albedo, metallic, roughness, vec3<f32>(19.0, 27.0, 12.0) / (dot(d2, d2) + 3.0));
+    let d3 = p3 - f.world_pos;
+    lo += cook_torrance(n, v, normalize(d3), albedo, metallic, roughness, vec3<f32>(26.0, 14.0, 28.0) / (dot(d3, d3) + 2.8));
+    let d4 = p4 - f.world_pos;
+    lo += cook_torrance(n, v, normalize(d4), albedo, metallic, roughness, vec3<f32>(14.0, 26.0, 22.0) / (dot(d4, d4) + 2.8));
+    let d5 = p5 - f.world_pos;
+    lo += cook_torrance(n, v, normalize(d5), albedo, metallic, roughness, vec3<f32>(30.0, 22.0, 9.0) / (dot(d5, d5) + 2.6));
 
     let hemi = mix(vec3<f32>(0.04, 0.05, 0.08), vec3<f32>(0.18, 0.24, 0.34), n.y * 0.5 + 0.5);
-    var color = lo + albedo * hemi * 0.65;
+    var color = lo + albedo * hemi * 0.60;
 
     let dist = length(u.camera_pos.xyz - f.world_pos);
     let fog = exp(-dist * 0.065);
@@ -338,7 +359,7 @@ fn map_scene(pos: vec3<f32>, t: f32) -> vec2<f32> {
 
     var d = sd_box(p, vec3<f32>(1.18, 1.18, 1.18));
     var s = 1.0;
-    for (var m: i32 = 0; m < 3; m = m + 1) {
+    for (var m: i32 = 0; m < 4; m = m + 1) {
         let a = ((p * s + vec3<f32>(1.0)) - floor((p * s + vec3<f32>(1.0)) * 0.5) * 2.0) - vec3<f32>(1.0);
         s *= 3.0;
         let r = abs(vec3<f32>(1.0) - 3.0 * abs(a));
@@ -368,6 +389,23 @@ fn calc_normal(p: vec3<f32>, t: f32) -> vec3<f32> {
     );
 }
 
+fn calc_soft_shadow(ro: vec3<f32>, rd: vec3<f32>, t: f32) -> f32 {
+    var shade = 1.0;
+    var dist = 0.04;
+    for (var i: i32 = 0; i < 12; i = i + 1) {
+        let h = map_scene(ro + rd * dist, t).x;
+        if (h < 0.001) {
+            return 0.12;
+        }
+        shade = min(shade, 8.0 * h / dist);
+        dist += clamp(h, 0.04, 0.45);
+        if (dist > 4.5) {
+            break;
+        }
+    }
+    return clamp(shade, 0.12, 1.0);
+}
+
 fn aces_tonemap(x: vec3<f32>) -> vec3<f32> {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
 }
@@ -376,7 +414,7 @@ fn aces_tonemap(x: vec3<f32>) -> vec3<f32> {
 fn fs_main(f: VsOut) -> @location(0) vec4<f32> {
     let t = u.time_quality.x;
     let q_lvl = clamp(u.time_quality.y, 0.0, 4.0);
-    let max_steps = i32(48.0 + q_lvl * 28.0);
+    let max_steps = i32(96.0 + q_lvl * 56.0);
 
     let res = max(u.resolution.xy, vec2<f32>(1.0, 1.0));
     let aspect = res.x / res.y;
@@ -392,19 +430,19 @@ fn fs_main(f: VsOut) -> @location(0) vec4<f32> {
     var dist_total = 0.0;
     var mat_id = 0.0;
     var glow = 0.0;
-    for (var i: i32 = 0; i < 160; i = i + 1) {
+    for (var i: i32 = 0; i < 320; i = i + 1) {
         if (i >= max_steps) {
             break;
         }
         let p = ro + rd * dist_total;
         let hit = map_scene(p, t);
-        glow += exp(-abs(hit.x) * 9.0) * 0.025;
-        if (hit.x < 0.002) {
+        glow += exp(-abs(hit.x) * 9.0) * 0.015;
+        if (hit.x < 0.0012) {
             mat_id = hit.y;
             break;
         }
-        dist_total += hit.x * 0.85;
-        if (dist_total > 26.0) {
+        dist_total += hit.x * 0.65;
+        if (dist_total > 36.0) {
             break;
         }
     }
@@ -414,12 +452,21 @@ fn fs_main(f: VsOut) -> @location(0) vec4<f32> {
         let p = ro + rd * dist_total;
         let n = calc_normal(p, t);
         let light_dir = normalize(vec3<f32>(0.45, 0.68, -0.58));
+        let rim_dir = normalize(vec3<f32>(-0.62, 0.25, 0.74));
         let diff = max(dot(n, light_dir), 0.0);
+        let rim_diff = max(dot(n, rim_dir), 0.0);
         let spec = pow(max(dot(reflect(-light_dir, n), -rd), 0.0), 28.0);
-        let ao = clamp(map_scene(p + n * 0.18, t).x / 0.18, 0.15, 1.0);
+        let rim_spec = pow(max(dot(reflect(-rim_dir, n), -rd), 0.0), 18.0);
+        let shadow = calc_soft_shadow(p + n * 0.012, light_dir, t);
+        let ao0 = clamp(map_scene(p + n * 0.10, t).x / 0.10, 0.10, 1.0);
+        let ao1 = clamp(map_scene(p + n * 0.24, t).x / 0.24, 0.15, 1.0);
+        let ao2 = clamp(map_scene(p + n * 0.48, t).x / 0.48, 0.20, 1.0);
+        let ao = ao0 * 0.50 + ao1 * 0.30 + ao2 * 0.20;
         let base = select(vec3<f32>(0.18, 0.34, 0.58), vec3<f32>(0.96, 0.64, 0.24), mat_id < 1.5);
-        color = base * ao * (0.22 + diff * 1.15) + vec3<f32>(0.95, 0.92, 0.88) * spec * 0.7;
-        color *= exp(-dist_total * 0.09);
+        color = base * ao * (0.20 + diff * shadow * 1.15 + rim_diff * 0.32)
+            + vec3<f32>(0.95, 0.92, 0.88) * spec * shadow * 0.70
+            + vec3<f32>(0.42, 0.72, 1.0) * rim_spec * 0.35;
+        color *= exp(-dist_total * 0.075);
     }
 
     color += mix(vec3<f32>(0.18, 0.55, 1.0), vec3<f32>(1.0, 0.48, 0.16), 0.5 + 0.5 * sin(t * 0.7)) * glow;

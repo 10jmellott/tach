@@ -558,6 +558,10 @@ pub struct PresetComparisonRow {
     pub higher_is_better: bool,
     pub baseline_median: f64,
     pub challenger_median: f64,
+    #[serde(default)]
+    pub baseline_low_1pct_fps: Option<f64>,
+    #[serde(default)]
+    pub challenger_low_1pct_fps: Option<f64>,
     pub abs_delta: f64,
     pub pct_delta: f64,
     pub speedup: f64,
@@ -602,6 +606,8 @@ pub struct RunListItem {
     pub ended_at_utc: Option<String>,
     pub primary_metric_label: String,
     pub primary_metric_value: Option<f64>,
+    #[serde(default)]
+    pub low_1pct_fps: Option<f64>,
     pub efficiency_label: String,
     pub efficiency_value: Option<f64>,
     pub cv_pct: Option<f64>,

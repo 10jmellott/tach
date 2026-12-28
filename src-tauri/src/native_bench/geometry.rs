@@ -196,11 +196,11 @@ impl DetRng {
 /// Generates a FurMark-style multi-shell torus mesh and layered fur shell instances.
 pub fn build_fur_torus(quality: QualityTier) -> (Vec<Vertex3D>, Vec<u32>, Vec<InstanceData>) {
     let (u_segs, v_segs, shells, octaves) = match quality {
-        QualityTier::Low => (48u32, 24u32, 12u32, 2.0f32),
-        QualityTier::Medium => (72, 36, 24, 3.0),
-        QualityTier::High => (96, 48, 36, 4.0),
-        QualityTier::Ultra => (128, 64, 52, 5.0),
-        QualityTier::Extreme => (160, 80, 72, 6.0),
+        QualityTier::Low => (64u32, 32u32, 24u32, 3.0f32),
+        QualityTier::Medium => (96, 48, 48, 4.0),
+        QualityTier::High => (128, 64, 72, 6.0),
+        QualityTier::Ultra => (160, 80, 104, 7.0),
+        QualityTier::Extreme => (200, 100, 144, 8.0),
     };
 
     let major_r = 1.45f32;
@@ -260,15 +260,19 @@ pub fn build_fur_torus(quality: QualityTier) -> (Vec<Vertex3D>, Vec<u32>, Vec<In
     (vertices, indices, instances)
 }
 
+fn geometry_knot_dims(quality: QualityTier) -> (u32, u32, u32) {
+    match quality {
+        QualityTier::Low => (144u32, 20u32, 400u32),
+        QualityTier::Medium => (216, 28, 1_600),
+        QualityTier::High => (324, 40, 4_800),
+        QualityTier::Ultra => (432, 52, 12_000),
+        QualityTier::Extreme => (540, 64, 24_000),
+    }
+}
+
 /// Generates a high-polygon (3, 5) torus knot core plus instanced orbital octahedron crystals.
 pub fn build_geometry_knot(quality: QualityTier) -> (Vec<Vertex3D>, Vec<u32>, Vec<InstanceData>) {
-    let (u_segs, v_segs, orbital_count) = match quality {
-        QualityTier::Low => (96u32, 14u32, 200u32),
-        QualityTier::Medium => (144, 20, 800),
-        QualityTier::High => (216, 28, 2_400),
-        QualityTier::Ultra => (288, 36, 6_000),
-        QualityTier::Extreme => (360, 44, 12_000),
-    };
+    let (u_segs, v_segs, orbital_count) = geometry_knot_dims(quality);
 
     let mut vertices = Vec::with_capacity(((u_segs + 1) * (v_segs + 1) + 24) as usize);
     let mut indices = Vec::with_capacity((u_segs * v_segs * 6 + 60) as usize);
@@ -424,24 +428,18 @@ pub fn build_geometry_knot(quality: QualityTier) -> (Vec<Vertex3D>, Vec<u32>, Ve
 
 /// Returns the knot core index count so the renderer can split hero knot and instanced crystals.
 pub fn geometry_knot_core_index_count(quality: QualityTier) -> u32 {
-    let (u_segs, v_segs) = match quality {
-        QualityTier::Low => (96u32, 14u32),
-        QualityTier::Medium => (144, 20),
-        QualityTier::High => (216, 28),
-        QualityTier::Ultra => (288, 36),
-        QualityTier::Extreme => (360, 44),
-    };
+    let (u_segs, v_segs, _) = geometry_knot_dims(quality);
     u_segs * v_segs * 6
 }
 
 /// Generates a beveled monolithic unit pillar and deterministic instanced PBR architectural grid.
 pub fn build_pbr_grid(quality: QualityTier) -> (Vec<Vertex3D>, Vec<u32>, Vec<InstanceData>) {
     let side = match quality {
-        QualityTier::Low => 16usize,
-        QualityTier::Medium => 24,
-        QualityTier::High => 36,
-        QualityTier::Ultra => 48,
-        QualityTier::Extreme => 64,
+        QualityTier::Low => 24usize,
+        QualityTier::Medium => 34,
+        QualityTier::High => 52,
+        QualityTier::Ultra => 68,
+        QualityTier::Extreme => 92,
     };
 
     // Unit box centered on X/Z, spanning Y in [0, 1] with crisp face normals.
@@ -751,5 +749,19 @@ mod tests {
                 tri
             );
         }
+    }
+
+    #[test]
+    fn high_tier_complexity_matches_doubled_targets() {
+        let (_, _, fur_inst) = build_fur_torus(QualityTier::High);
+        assert_eq!(fur_inst.len(), 72);
+
+        let (_, _, knot_inst) = build_geometry_knot(QualityTier::High);
+        let knot_core_tris = geometry_knot_core_index_count(QualityTier::High) / 3;
+        assert_eq!(knot_inst.len(), 4_801);
+        assert!(knot_core_tris >= 25_000, "got {knot_core_tris} core tris");
+
+        let (_, _, grid_inst) = build_pbr_grid(QualityTier::High);
+        assert_eq!(grid_inst.len(), 2_704);
     }
 }

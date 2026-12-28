@@ -51,6 +51,7 @@ export function exportProfileReport(
       'iteration',
       'primary_metric',
       'primary_value',
+      'low_1pct_fps',
       'efficiency_metric',
       'efficiency_value',
       'cv_pct',
@@ -74,6 +75,7 @@ export function exportProfileReport(
         r.iterationIndex,
         r.primaryMetricLabel,
         r.primaryMetricValue != null ? r.primaryMetricValue.toFixed(3) : '',
+        r.low1pctFps != null ? r.low1pctFps.toFixed(3) : '',
         r.efficiencyLabel,
         r.efficiencyValue != null ? r.efficiencyValue.toFixed(4) : '',
         r.cvPct != null ? r.cvPct.toFixed(2) : '',
@@ -109,7 +111,8 @@ export function exportProfileReport(
     '| --- | --- | ---: | ---: | ---: | --- |'
   )
   for (const r of profileRuns) {
-    const val = r.primaryMetricValue != null ? `${r.primaryMetricValue.toFixed(2)} ${r.primaryMetricLabel}` : '—'
+    const baseVal = r.primaryMetricValue != null ? `${r.primaryMetricValue.toFixed(2)} ${r.primaryMetricLabel}` : '—'
+    const val = r.low1pctFps != null && r.primaryMetricValue != null ? `${baseVal} (1% low ${r.low1pctFps.toFixed(1)})` : baseVal
     const eff = r.efficiencyValue != null ? `${r.efficiencyValue.toFixed(2)} ${r.efficiencyLabel}` : '—'
     const cv = r.cvPct != null ? `${r.cvPct.toFixed(1)}%` : '—'
     specLines.push(`| \`${r.presetId}\` | ${r.moduleType} | ${val} | ${eff} | ${cv} | ${r.status} |`)

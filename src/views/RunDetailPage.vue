@@ -167,6 +167,25 @@ const cards = computed<Card[]>(() => {
     value: fmt(median(pv), 2),
     sub: statsSub(pv, 2, g.primaryMetricLabel),
   })
+  if (g.moduleType === 'gaming') {
+    const capLows = measuredDetails.value.flatMap((d) => d.gamingCaptures.map((c) => c.low1pctFps))
+    const low1Vals = capLows.length
+      ? capLows
+      : g.measured.map((r) => r.low1pctFps).filter((x): x is number => x != null)
+    if (low1Vals.length) {
+      const cap01Lows = measuredDetails.value.flatMap((d) => d.gamingCaptures.map((c) => c.low01pctFps))
+      const sub = statsSub(low1Vals, 1, 'FPS')
+      if (cap01Lows.length) {
+        sub.push({ k: '0.1% Low', v: `${fmt(median(cap01Lows), 1)} FPS` })
+      }
+      out.push({
+        label: '1% Low',
+        value: fmt(median(low1Vals), 1),
+        unit: 'FPS',
+        sub,
+      })
+    }
+  }
   const ev = g.measured.map((r) => r.efficiencyValue).filter((x): x is number => x != null)
   if (ev.length) {
     out.push({
@@ -236,26 +255,29 @@ const chartEndLabel = computed(() => {
 })
 
 // ---- Iteration table --------------------------------------------------------
-const iterCols: TableColumn[] = [
+const iterCols = computed<TableColumn[]>(() => [
   { key: 'iter', label: '#', mono: true },
   { key: 'started', label: 'Started (UTC)', mono: true },
   { key: 'duration', label: 'Duration', mono: true },
   { key: 'metric', label: 'Result', mono: true },
+  ...(props.group.moduleType === 'gaming' ? [{ key: 'low1pct', label: '1% Low', mono: true }] : []),
   { key: 'eff', label: 'Efficiency', mono: true },
   { key: 'energy', label: 'Energy', mono: true },
   { key: 'cost', label: 'Cost', mono: true },
   { key: 'status', label: 'Status' },
-]
+])
 const iterRows = computed(() =>
   details.value.map((d) => {
     const item = props.group.runs.find((r) => r.id === d.run.id)
     const e = runEnergyWh(d)
+    const low1 = d.gamingCaptures[0]?.low1pctFps ?? item?.low1pctFps ?? null
     return {
       id: d.run.id,
       iter: d.run.isWarmup ? `${d.run.iterationIndex} (warm-up)` : String(d.run.iterationIndex),
       started: d.run.startedAtUtc.slice(0, 19).replace('T', ' '),
       duration: durationOf(d),
       metric: item?.primaryMetricValue != null ? `${item.primaryMetricValue.toFixed(2)} ${item.primaryMetricLabel}` : '—',
+      low1pct: low1 != null ? `${low1.toFixed(1)} FPS` : '—',
       eff: item?.efficiencyValue != null ? `${item.efficiencyValue.toFixed(2)} ${item.efficiencyLabel}` : '—',
       energy: e != null ? `${e.toFixed(2)} Wh` : '—',
       cost: fmtCost(e != null ? (e / 1000) * rateNum.value : null),

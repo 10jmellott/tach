@@ -69,7 +69,7 @@ fn export_csv(report: &ComparisonReport) -> String {
     let a = &report.baseline_profile;
     let b = &report.challenger_profile;
     let mut out = String::from(
-        "preset_id,preset_name,module,metric,unit,baseline_card,baseline_gpu_arch,baseline_cpu,baseline_chipset,baseline_ram,baseline_os,baseline_median,challenger_card,challenger_gpu_arch,challenger_cpu,challenger_chipset,challenger_ram,challenger_os,challenger_median,abs_delta,pct_delta,speedup,baseline_efficiency,challenger_efficiency,efficiency_label,efficiency_delta_pct,baseline_cv_pct,challenger_cv_pct,unstable_flag,baseline_backend,challenger_backend\n",
+        "preset_id,preset_name,module,metric,unit,baseline_card,baseline_gpu_arch,baseline_cpu,baseline_chipset,baseline_ram,baseline_os,baseline_median,challenger_card,challenger_gpu_arch,challenger_cpu,challenger_chipset,challenger_ram,challenger_os,challenger_median,abs_delta,pct_delta,speedup,baseline_efficiency,challenger_efficiency,efficiency_label,efficiency_delta_pct,baseline_cv_pct,challenger_cv_pct,unstable_flag,baseline_backend,challenger_backend,baseline_low_1pct_fps,challenger_low_1pct_fps\n",
     );
     let a_ram = format_ram(a);
     let b_ram = format_ram(b);
@@ -106,6 +106,12 @@ fn export_csv(report: &ComparisonReport) -> String {
             row.unstable_flag.to_string(),
             csv_escape(&row.baseline_backend),
             csv_escape(&row.challenger_backend),
+            row.baseline_low_1pct_fps
+                .map(|v| format!("{v:.3}"))
+                .unwrap_or_default(),
+            row.challenger_low_1pct_fps
+                .map(|v| format!("{v:.3}"))
+                .unwrap_or_default(),
         ];
         out.push_str(&fields.join(","));
         out.push('\n');
@@ -204,15 +210,21 @@ fn export_markdown(report: &ComparisonReport) -> String {
         } else {
             format!("✓ CV {:.1}% / {:.1}%", row.baseline_cv_pct, row.challenger_cv_pct)
         };
+        let base_cell = match row.baseline_low_1pct_fps {
+            Some(low) => format!("{:.2} {} (1% low {:.1})", row.baseline_median, row.unit, low),
+            None => format!("{:.2} {}", row.baseline_median, row.unit),
+        };
+        let chal_cell = match row.challenger_low_1pct_fps {
+            Some(low) => format!("{:.2} {} (1% low {:.1})", row.challenger_median, row.unit, low),
+            None => format!("{:.2} {}", row.challenger_median, row.unit),
+        };
         md.push_str(&format!(
-            "| `{}` | {} | {} | {:.2} {} | {:.2} {} | {:+.1}% | **{:.2}x** | {:+.1}% | {} |\n",
+            "| `{}` | {} | {} | {} | {} | {:+.1}% | **{:.2}x** | {:+.1}% | {} |\n",
             row.preset_id,
             row.module_type.as_str(),
             row.metric_label,
-            row.baseline_median,
-            row.unit,
-            row.challenger_median,
-            row.unit,
+            base_cell,
+            chal_cell,
             row.pct_delta,
             row.speedup,
             row.efficiency_delta_pct,
@@ -262,14 +274,32 @@ fn export_html(report: &ComparisonReport) -> String {
                 row.baseline_cv_pct, row.challenger_cv_pct
             )
         };
+        let base_html = match row.baseline_low_1pct_fps {
+            Some(low) => format!(
+                "{:.2} {} (1% low {:.1})",
+                row.baseline_median,
+                html_escape(&row.unit),
+                low
+            ),
+            None => format!("{:.2} {}", row.baseline_median, html_escape(&row.unit)),
+        };
+        let chal_html = match row.challenger_low_1pct_fps {
+            Some(low) => format!(
+                "{:.2} {} (1% low {:.1})",
+                row.challenger_median,
+                html_escape(&row.unit),
+                low
+            ),
+            None => format!("{:.2} {}", row.challenger_median, html_escape(&row.unit)),
+        };
 
         rows_html.push_str(&format!(
             r#"<tr>
                 <td><code>{}</code></td>
                 <td>{}</td>
                 <td>{}</td>
-                <td class="num">{:.2} {}</td>
-                <td class="num">{:.2} {}</td>
+                <td class="num">{}</td>
+                <td class="num">{}</td>
                 <td class="num">{:+.1}%</td>
                 <td class="num"><strong>{:.2}x</strong></td>
                 <td class="num">{:+.1}%</td>
@@ -278,10 +308,8 @@ fn export_html(report: &ComparisonReport) -> String {
             html_escape(&row.preset_id),
             html_escape(row.module_type.as_str()),
             html_escape(&row.metric_label),
-            row.baseline_median,
-            html_escape(&row.unit),
-            row.challenger_median,
-            html_escape(&row.unit),
+            base_html,
+            chal_html,
             row.pct_delta,
             row.speedup,
             row.efficiency_delta_pct,
@@ -457,31 +485,59 @@ mod tests {
             generated_at_utc: "2026-12-26T12:00:00Z".into(),
             baseline_profile: mk_profile("a", "Card A", "RX 6950 XT", "RDNA 2", false),
             challenger_profile: mk_profile("b", "Card B", "RTX 4080 Super", "Ada Lovelace", true),
-            rows: vec![PresetComparisonRow {
-                preset_id: "LLM-Code-Gen".into(),
-                preset_name: "LLM Code Gen".into(),
-                module_type: ModuleType::Llm,
-                metric_label: "Decode TPS".into(),
-                unit: "tok/s".into(),
-                higher_is_better: true,
-                baseline_median: 42.5,
-                challenger_median: 76.4,
-                abs_delta: 33.9,
-                pct_delta: 79.8,
-                speedup: 1.8,
-                baseline_efficiency: 0.14,
-                challenger_efficiency: 0.28,
-                efficiency_label: "tok/s/W".into(),
-                efficiency_delta_pct: 100.0,
-                baseline_cv_pct: 1.4,
-                challenger_cv_pct: 1.1,
-                unstable_flag: false,
-                baseline_backend: "ROCm".into(),
-                challenger_backend: "CUDA".into(),
-            }],
+            rows: vec![
+                PresetComparisonRow {
+                    preset_id: "LLM-Code-Gen".into(),
+                    preset_name: "LLM Code Gen".into(),
+                    module_type: ModuleType::Llm,
+                    metric_label: "Decode TPS".into(),
+                    unit: "tok/s".into(),
+                    higher_is_better: true,
+                    baseline_median: 42.5,
+                    challenger_median: 76.4,
+                    baseline_low_1pct_fps: None,
+                    challenger_low_1pct_fps: None,
+                    abs_delta: 33.9,
+                    pct_delta: 79.8,
+                    speedup: 1.8,
+                    baseline_efficiency: 0.14,
+                    challenger_efficiency: 0.28,
+                    efficiency_label: "tok/s/W".into(),
+                    efficiency_delta_pct: 100.0,
+                    baseline_cv_pct: 1.4,
+                    challenger_cv_pct: 1.1,
+                    unstable_flag: false,
+                    baseline_backend: "ROCm".into(),
+                    challenger_backend: "CUDA".into(),
+                },
+                PresetComparisonRow {
+                    preset_id: "RASTER-FUR-1440P-VK".into(),
+                    preset_name: "Fur Torus 1440p".into(),
+                    module_type: ModuleType::Gaming,
+                    metric_label: "Average FPS".into(),
+                    unit: "FPS".into(),
+                    higher_is_better: true,
+                    baseline_median: 100.0,
+                    challenger_median: 140.0,
+                    baseline_low_1pct_fps: Some(78.4),
+                    challenger_low_1pct_fps: Some(112.2),
+                    abs_delta: 40.0,
+                    pct_delta: 40.0,
+                    speedup: 1.4,
+                    baseline_efficiency: 0.35,
+                    challenger_efficiency: 0.55,
+                    efficiency_label: "FPS/W".into(),
+                    efficiency_delta_pct: 57.1,
+                    baseline_cv_pct: 1.2,
+                    challenger_cv_pct: 1.0,
+                    unstable_flag: false,
+                    baseline_backend: "Vulkan".into(),
+                    challenger_backend: "Vulkan".into(),
+                },
+            ],
             avg_llm_speedup: Some(1.8),
             avg_comfy_speedup: None,
-            avg_gaming_speedup: None,
+            avg_gaming_speedup: Some(1.4),
             avg_efficiency_delta_pct: Some(100.0),
             fairness_warnings: vec!["Backend asymmetry: ROCm vs CUDA".into()],
         }
@@ -495,19 +551,24 @@ mod tests {
         assert!(html.contains("LLM-Code-Gen"));
         assert!(html.contains("AMD X670E"));
         assert!(html.contains("DDR5 6000 MT/s"));
+        assert!(html.contains("1% low 78.4"));
 
         let csv = export_comparison(&r, &ExportFormat::Csv).unwrap();
         assert!(csv.starts_with("preset_id,"));
         assert!(csv.contains("baseline_chipset"));
         assert!(csv.contains("AMD X670E"));
+        assert!(csv.contains("baseline_low_1pct_fps,challenger_low_1pct_fps"));
+        assert!(csv.contains("78.400,112.200"));
 
         let json = export_comparison(&r, &ExportFormat::Json).unwrap();
         assert!(json.contains("\"avgLlmSpeedup\""));
         assert!(json.contains("\"ramTimings\""));
+        assert!(json.contains("\"baselineLow1pctFps\""));
 
         let md = export_comparison(&r, &ExportFormat::Markdown).unwrap();
         assert!(md.contains("| `LLM-Code-Gen` |"));
         assert!(md.contains("Hardware & Platform Record"));
         assert!(md.contains("30-36-36-76"));
+        assert!(md.contains("1% low 112.2"));
     }
 }

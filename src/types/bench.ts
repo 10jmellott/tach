@@ -377,6 +377,8 @@ export interface PresetComparisonRow {
   higherIsBetter: boolean
   baselineMedian: number
   challengerMedian: number
+  baselineLow1pctFps?: number | null
+  challengerLow1pctFps?: number | null
   absDelta: number
   pctDelta: number
   speedup: number
@@ -417,6 +419,7 @@ export interface RunListItem {
   endedAtUtc: string | null
   primaryMetricLabel: string
   primaryMetricValue: number | null
+  low1pctFps?: number | null
   efficiencyLabel: string
   efficiencyValue: number | null
   cvPct: number | null

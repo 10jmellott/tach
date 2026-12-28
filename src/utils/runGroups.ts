@@ -19,6 +19,7 @@ export interface RunGroup {
   primaryMetricLabel: string
   efficiencyLabel: string
   primaryMedian: number | null
+  low1pctMedian: number | null
   efficiencyMedian: number | null
   cvPct: number | null
 }
@@ -91,6 +92,7 @@ function buildGroup(runs: RunListItem[]): RunGroup {
     primaryMetricLabel: first.primaryMetricLabel,
     efficiencyLabel: first.efficiencyLabel,
     primaryMedian: median(nums(basis.map((r) => r.primaryMetricValue))),
+    low1pctMedian: median(nums(basis.map((r) => r.low1pctFps ?? null))),
     efficiencyMedian: median(nums(basis.map((r) => r.efficiencyValue))),
     cvPct: cvs.length ? cvs[cvs.length - 1]! : null,
   }

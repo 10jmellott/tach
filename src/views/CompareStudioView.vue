@@ -61,8 +61,14 @@ const tableRows = computed(() =>
     id: r.presetId,
     presetId: r.presetId,
     moduleType: r.moduleType === 'comfyui' ? 'IMG' : r.moduleType.toUpperCase(),
-    baseline: `${r.baselineMedian.toFixed(1)} ${r.unit}`,
-    comparison: `${r.challengerMedian.toFixed(1)} ${r.unit}`,
+    baseline:
+      r.baselineLow1pctFps != null
+        ? `${r.baselineMedian.toFixed(1)} ${r.unit} · 1% low ${r.baselineLow1pctFps.toFixed(1)}`
+        : `${r.baselineMedian.toFixed(1)} ${r.unit}`,
+    comparison:
+      r.challengerLow1pctFps != null
+        ? `${r.challengerMedian.toFixed(1)} ${r.unit} · 1% low ${r.challengerLow1pctFps.toFixed(1)}`
+        : `${r.challengerMedian.toFixed(1)} ${r.unit}`,
     speedup: `${r.speedup.toFixed(2)}x`,
     efficiency: `${r.efficiencyDeltaPct >= 0 ? '+' : ''}${r.efficiencyDeltaPct.toFixed(1)}%`,
     stability: `${r.baselineCvPct.toFixed(1)}% / ${r.challengerCvPct.toFixed(1)}%`,

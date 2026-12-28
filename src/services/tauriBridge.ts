@@ -380,6 +380,16 @@ function buildSimComparison(baselineId: string, challengerId: string): Compariso
     const bLatest = bRuns[0]!
     const aVal = aRuns.reduce((sum, r) => sum + (r.primaryMetricValue ?? 0), 0) / aRuns.length
     const bVal = bRuns.reduce((sum, r) => sum + (r.primaryMetricValue ?? 0), 0) / bRuns.length
+    const aLows = aRuns.map((r) => r.low1pctFps).filter((v): v is number => v != null)
+    const bLows = bRuns.map((r) => r.low1pctFps).filter((v): v is number => v != null)
+    const baselineLow1pctFps =
+      preset.moduleType === 'gaming' && aLows.length
+        ? aLows.reduce((sum, v) => sum + v, 0) / aLows.length
+        : null
+    const challengerLow1pctFps =
+      preset.moduleType === 'gaming' && bLows.length
+        ? bLows.reduce((sum, v) => sum + v, 0) / bLows.length
+        : null
     const aEff = aLatest.efficiencyValue ?? 0
     const bEff = bLatest.efficiencyValue ?? 0
     const aCv = aLatest.cvPct ?? 1.5
@@ -414,6 +424,8 @@ function buildSimComparison(baselineId: string, challengerId: string): Compariso
       higherIsBetter,
       baselineMedian: aVal,
       challengerMedian: bVal,
+      baselineLow1pctFps,
+      challengerLow1pctFps,
       absDelta,
       pctDelta,
       speedup,
@@ -758,7 +770,7 @@ export const bridge = {
         durationS: 20,
         frameCount: Math.round((item.primaryMetricValue ?? 60) * 20),
         avgFps: item.primaryMetricValue ?? 60,
-        low1pctFps: (item.primaryMetricValue ?? 60) * 0.78,
+        low1pctFps: item.low1pctFps ?? (item.primaryMetricValue ?? 60) * 0.78,
         low01pctFps: (item.primaryMetricValue ?? 60) * 0.64,
         p50Ms: 1000 / (item.primaryMetricValue ?? 60),
         p95Ms: 1000 / ((item.primaryMetricValue ?? 60) * 0.88),
@@ -921,6 +933,7 @@ export const bridge = {
         endedAtUtc: completedAt,
         primaryMetricLabel: refMeta?.metricLabel ?? (preset.moduleType === 'llm' ? 'Decode TPS' : preset.moduleType === 'comfyui' ? 'Wall Time' : 'Average FPS'),
         primaryMetricValue,
+        low1pctFps: preset.moduleType === 'gaming' ? Number((primaryMetricValue * 0.78).toFixed(1)) : null,
         efficiencyLabel: refMeta?.effLabel ?? (preset.moduleType === 'llm' ? 'tok/s/W' : preset.moduleType === 'comfyui' ? 'img/Wh' : 'FPS/W'),
         efficiencyValue,
         cvPct: 1.4,
@@ -1074,6 +1087,7 @@ export const bridge = {
       endedAtUtc: new Date().toISOString(),
       primaryMetricLabel: 'Average FPS',
       primaryMetricValue: avgFps,
+      low1pctFps: capture.low1pctFps,
       efficiencyLabel: 'FPS/W',
       efficiencyValue: capture.fpsPerWatt,
       cvPct: 1.5,

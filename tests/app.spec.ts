@@ -21,6 +21,7 @@ import {
   isNativeRasterPreset,
   parseNativeBenchConfig,
 } from '@/utils/gamingBench'
+import { exportProfileReport } from '@/utils/profileExport'
 
 enableAutoUnmount(afterEach)
 
@@ -1333,5 +1334,66 @@ describe('Tach UI & Design System Contracts', () => {
     expect(probeSpy).toHaveBeenCalledTimes(2)
     expect(gamingPanel.text()).not.toContain('Graphics Backend Probe Failed')
     expect(gamingPanel.text()).toContain('Recovered Vulkan GPU')
+  })
+
+  it('shows 1% low FPS in HistoryView, RunDetailPage KPI/iterations, and profile CSV/Markdown exports', async () => {
+    const store = useBenchStore()
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+
+    const cap = await store.importPresentMonCsv({
+      profileId: store.activeProfileId,
+      presetId: 'IMPORT-GAME-CSV',
+      gameTitle: 'One Percent Low Display Test',
+      api: 'Vulkan',
+      resolution: '2560x1440',
+      presetLabel: 'High',
+      upscalerMode: 'Native (100%)',
+      rtEnabled: false,
+      avgPowerW: 250,
+      csvContent: 'MsBetweenPresents\n10.0\n10.0\n10.0\n20.0',
+    })
+    await flushPromises()
+
+    expect(cap.low1pctFps).toBeGreaterThan(0)
+    const expectedLow = `${cap.low1pctFps.toFixed(1)} FPS`
+
+    const resultsBtn = wrapper.findAll('.ayu-sidenav__item').find((el) => el.text().includes('Results'))
+    await resultsBtn!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('1% Low')
+    const runRow = wrapper.findAll('tr').find((tr) => tr.text().includes('IMPORT-GAME-CSV'))
+    expect(runRow).toBeTruthy()
+    expect(runRow!.text()).toContain(expectedLow)
+
+    await runRow!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('1% Low')
+    expect(wrapper.text()).toContain(expectedLow)
+
+    const profile = store.profiles.find((p) => p.id === store.activeProfileId) ?? store.profiles[0]
+    if (profile) {
+      const importedRuns = store.runs.filter((r) => r.presetId === 'IMPORT-GAME-CSV')
+      const csv = exportProfileReport(profile, importedRuns, 'csv')
+      expect(csv).toContain('low_1pct_fps')
+      expect(csv).toContain(cap.low1pctFps.toFixed(3))
+      const md = exportProfileReport(profile, importedRuns, 'markdown')
+      expect(md).toContain(`1% low ${cap.low1pctFps.toFixed(1)}`)
+    }
+
+    const deleteBtn = Array.from(document.body.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Delete Run'
+    )
+    if (deleteBtn) {
+      deleteBtn.click()
+      await flushPromises()
+      const confirmDeleteBtn = Array.from(document.body.querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === 'Confirm Delete'
+      )
+      confirmDeleteBtn?.click()
+      await flushPromises()
+    }
   })
 })

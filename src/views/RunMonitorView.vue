@@ -226,7 +226,9 @@ const metricsRows = computed<TableRow[]>(() => {
           : isActive && b.moduleType === 'gaming' && store.orchestratorState.latestFps != null
             ? `${store.orchestratorState.latestFps.toFixed(1)} FPS`
             : latestRun?.primaryMetricValue != null
-              ? `${latestRun.primaryMetricValue.toFixed(1)} ${latestRun.primaryMetricLabel}`
+              ? latestRun.moduleType === 'gaming' && latestRun.low1pctFps != null
+                ? `${latestRun.primaryMetricValue.toFixed(1)} FPS · 1% low ${latestRun.low1pctFps.toFixed(1)}`
+                : `${latestRun.primaryMetricValue.toFixed(1)} ${latestRun.primaryMetricLabel}`
               : '-'
 
       const secondary =
