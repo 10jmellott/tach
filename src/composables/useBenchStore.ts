@@ -6,7 +6,6 @@ import type {
   CreateProfileInput,
   DbDiagnostics,
   DetectedSystemInfo,
-  ElevationStatus,
   EndpointHealth,
   ExportFormat,
   HardwareCatalog,
@@ -67,8 +66,6 @@ const telemetryHistory = ref<TelemetrySample[]>([])
 const endpointHealth = ref<EndpointHealth[]>([])
 const preswapSteps = ref<PreswapStep[]>([])
 const dbDiagnostics = ref<DbDiagnostics | null>(null)
-const elevationStatus = ref<ElevationStatus | null>(null)
-const uacModalOpen = ref(false)
 const lhmExePath = ref<string | null>(null)
 const nativeGraphicsProbe = ref<NativeGraphicsProbeReport | null>(null)
 const nativeGraphicsProbeError = ref<string | null>(null)
@@ -166,8 +163,6 @@ const store = reactive({
   endpointHealth,
   preswapSteps,
   dbDiagnostics,
-  elevationStatus,
-  uacModalOpen,
   lhmExePath,
   nativeGraphicsProbe,
   nativeGraphicsProbeError,
@@ -242,7 +237,6 @@ const store = reactive({
         loadedSteps,
         loadedTel,
         loadedOrch,
-        loadedElev,
         loadedDiag,
       ] = await Promise.all([
         bridge.listProfiles(),
@@ -253,7 +247,6 @@ const store = reactive({
         bridge.listPreswapSteps(),
         bridge.getTelemetrySnapshot(),
         bridge.getOrchestratorState(),
-        bridge.getElevationStatus(),
         bridge.getDbDiagnostics(),
       ])
 
@@ -414,7 +407,6 @@ const store = reactive({
       preswapSteps.value = loadedSteps
       telemetryHistory.value = loadedTel
       orchestratorState.value = loadedOrch
-      elevationStatus.value = loadedElev
       dbDiagnostics.value = loadedDiag
 
       try {
@@ -422,10 +414,6 @@ const store = reactive({
         lhmExePath.value = toolPaths.lhmExePath
       } catch {
         // Non-fatal in browser mode
-      }
-
-      if (loadedElev.requiresElevation) {
-        uacModalOpen.value = true
       }
 
       if (baselineProfileId.value && challengerProfileId.value) {

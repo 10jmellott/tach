@@ -13,7 +13,6 @@ import type {
   DbDiagnostics,
   DetectedDisplay,
   DetectedSystemInfo,
-  ElevationStatus,
   EndpointHealth,
   ExportFormat,
   GamingCapture,
@@ -26,7 +25,6 @@ import type {
   OrchestratorState,
   PresetComparisonRow,
   PreswapStep,
-  RelaunchResult,
   RunDetail,
   RunListItem,
   SuitePreset,
@@ -550,22 +548,6 @@ function formatSimExport(report: ComparisonReport, format: ExportFormat): string
 // ============================================================================
 
 export const bridge = {
-  async getElevationStatus(): Promise<ElevationStatus> {
-    if (isTauriRuntime()) return invoke('get_elevation_status')
-    return {
-      platform: 'browser-preview',
-      isWindows: false,
-      isElevated: false,
-      requiresElevation: false,
-      message: 'Browser preview mode. On Windows 11, LibreHardwareMonitorLib and PresentMon ETW require Administrator elevation.',
-    }
-  },
-
-  async requestAdminRelaunch(): Promise<RelaunchResult> {
-    if (isTauriRuntime()) return invoke('request_admin_relaunch')
-    throw new Error('UAC elevation relaunch is only available in the Windows 11 desktop build.')
-  },
-
   async listProfiles(): Promise<HardwareProfile[]> {
     if (isTauriRuntime()) return invoke('list_profiles')
     return [...simProfiles]
@@ -1254,19 +1236,13 @@ export const bridge = {
     }
   },
 
-  async downloadLatestTool(tool: 'presentmon' | 'lhm'): Promise<ToolDownloadResult> {
+  async downloadLatestTool(tool: 'lhm'): Promise<ToolDownloadResult> {
     if (isTauriRuntime()) return invoke('download_latest_tool', { tool })
     return {
       tool,
       version: 'sim-latest',
-      exePath:
-        tool === 'presentmon'
-          ? 'C:\\Tools\\PresentMon\\PresentMon.exe'
-          : 'C:\\Tools\\LibreHardwareMonitor\\LibreHardwareMonitor.exe',
-      message:
-        tool === 'presentmon'
-          ? 'Simulated PresentMon download (run inside Tach desktop app to download).'
-          : 'Simulated LibreHardwareMonitor download (run inside Tach desktop app to download).',
+      exePath: 'C:\\Tools\\LibreHardwareMonitor\\LibreHardwareMonitor.exe',
+      message: 'Simulated LibreHardwareMonitor download (run inside Tach desktop app to download).',
     }
   },
 
@@ -1294,7 +1270,7 @@ export const bridge = {
 
   async getToolPaths(): Promise<ToolPaths> {
     if (isTauriRuntime()) return invoke('get_tool_paths')
-    return { lhmExePath: null, presentmonExePath: null }
+    return { lhmExePath: null }
   },
 
   async launchLhm(): Promise<string> {

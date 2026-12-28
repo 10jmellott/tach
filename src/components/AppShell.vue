@@ -15,7 +15,6 @@ import { useBenchStore } from '@/composables/useBenchStore'
 import { isNativeRasterPreset } from '@/utils/gamingBench'
 import type { ViewId } from '@/types/bench'
 import TachLogo from '@/components/TachLogo.vue'
-import UacElevationModal from '@/components/UacElevationModal.vue'
 
 interface SidebarNavItem {
   id: ViewId
@@ -50,7 +49,7 @@ watch(
 let endpointTimer: ReturnType<typeof setInterval> | null = null
 
 const endpointRecheckMs = computed(() =>
-  store.fastRecheckActive || store.elevationStatus?.isElevated ? 15_000 : 60_000
+  store.fastRecheckActive ? 15_000 : 60_000
 )
 
 function scheduleEndpointTimer(intervalMs: number) {
@@ -76,7 +75,7 @@ onMounted(() => {
   }
   void store.init().then(() => {
     void store.checkEndpoints()
-    if (store.elevationStatus?.isElevated || store.fastRecheckActive) {
+    if (store.fastRecheckActive) {
       void store.pollTelemetryNow()
     }
   })
@@ -103,15 +102,6 @@ const endpointStrip = computed(() => {
     { key: 'ollama', label: 'Ollama', url: store.settings.ollamaEndpoint?.trim() || '' },
     { key: 'openai', label: 'OpenAI SSE', url: store.settings.openaiEndpoint?.trim() || '' },
     { key: 'comfyui', label: 'ComfyUI', url: store.settings.comfyuiEndpoint?.trim() || '' },
-    {
-      key: 'presentmon',
-      label: 'PresentMon',
-      url:
-        store.settings.presentmonPath?.trim() &&
-        store.settings.presentmonPath.trim() !== 'PresentMon.exe'
-          ? store.settings.presentmonPath.trim()
-          : '',
-    },
   ]
 
   for (const ep of candidates) {
@@ -440,7 +430,6 @@ const phaseTone = computed(() => {
     </div>
 
     <AyuToastViewport />
-    <UacElevationModal />
   </AyuTheme>
 </template>
 

@@ -27,14 +27,11 @@ import { useElectricityRate } from '@/composables/useElectricityRate'
 import type { AppSettings } from '@/types/bench'
 
 const LHM_RELEASES_URL = 'https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases'
-const PRESENTMON_RELEASES_URL = 'https://github.com/GameTechDev/PresentMon/releases'
 
 const downloadingLhm = ref(false)
 const lhmDownloadedVersion = ref<string | null>(null)
 const lhmExePath = ref<string | null>(null)
 const launchingLhm = ref(false)
-const downloadingPresentmon = ref(false)
-const presentmonToolPath = ref<string | null>(null)
 const detectingEndpoints = ref(false)
 
 async function handleAutoDetectEndpoints() {
@@ -142,52 +139,10 @@ async function handleLaunchLhm() {
   }
 }
 
-async function handleDownloadPresentmon() {
-  downloadingPresentmon.value = true
-  try {
-    const res = await bridge.downloadLatestTool('presentmon')
-    draft.value.presentmonPath = res.exePath
-    presentmonToolPath.value = res.exePath
-    store.settings = { ...store.settings, presentmonPath: res.exePath }
-    toast.push({
-      title: `PresentMon ${res.version} ready`,
-      description: res.message,
-      variant: 'success',
-    })
-  } catch (err) {
-    toast.push({
-      title: 'Download failed',
-      description: err instanceof Error ? err.message : String(err),
-      variant: 'error',
-    })
-  } finally {
-    downloadingPresentmon.value = false
-  }
-}
-
 const store = useBenchStore()
 const { rateStr: electricityRateStr } = useElectricityRate()
 const toast = useToast()
 const { appearance, scaling, resetTheme } = useAyuTheme()
-const presentmonInputRef = ref<HTMLInputElement | null>(null)
-
-function triggerPresentmonBrowse() {
-  presentmonInputRef.value?.click()
-}
-
-function onPresentmonFileSelected(event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  if (!file) return
-  const withPath = file as File & { path?: string }
-  draft.value.presentmonPath = withPath.path || file.name
-  toast.push({
-    title: 'PresentMon executable selected',
-    description: `Set path to ${draft.value.presentmonPath}. Click Save Settings to apply.`,
-    variant: 'info',
-  })
-  input.value = ''
-}
 
 const draft = ref<AppSettings>({ ...store.settings })
 const pollingStr = ref(String(store.settings.pollingIntervalMs))
@@ -223,7 +178,6 @@ onMounted(async () => {
   try {
     const paths = await bridge.getToolPaths()
     if (paths.lhmExePath) lhmExePath.value = paths.lhmExePath
-    if (paths.presentmonExePath) presentmonToolPath.value = paths.presentmonExePath
   } catch {
     // Non-fatal in browser mode
   }
@@ -246,17 +200,14 @@ watch(
   }
 )
 
+const hostOsString = computed(() => {
+  const detected = store.detectedSystem?.osVersion || store.activeProfile?.osVersion || ''
+  if (detected && detected !== '-') return detected
+  return typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown'
+})
+
 const diagItems = computed<DataListItem[]>(() => [
-  { label: 'Platform', value: store.elevationStatus?.platform ?? 'unknown', mono: true },
-  {
-    label: 'Windows UAC Elevation',
-    value: store.elevationStatus?.isElevated
-      ? 'Administrator'
-      : store.elevationStatus?.isWindows
-        ? 'Standard (Limited)'
-        : 'Not Required on Host',
-    badgeTone: store.elevationStatus?.isElevated ? 'success' : 'info',
-  },
+  { label: 'Platform', value: hostOsString.value, mono: true },
   { label: 'SQLite Journal Mode', value: store.dbDiagnostics?.journalMode ?? 'WAL', mono: true },
   { label: 'Database Path', value: store.dbDiagnostics?.dbPath ?? '—', mono: true, copyable: true },
   { label: 'Profiles / Presets', value: `${store.dbDiagnostics?.profilesCount ?? 0} / ${store.dbDiagnostics?.presetsCount ?? 0}`, mono: true },
@@ -319,8 +270,8 @@ const detectedGpuName = computed(() =>
     || (store.activeProfile?.gpuName && store.activeProfile.gpuName !== '-' ? store.activeProfile.gpuName : null)
 )
 
-const isWindowsHost = computed(() => store.elevationStatus?.isWindows ?? false)
-const isLinuxHost = computed(() => (store.elevationStatus?.platform ?? '').toLowerCase().includes('linux'))
+const isWindowsHost = computed(() => hostOsString.value.toLowerCase().includes('win'))
+const isLinuxHost = computed(() => hostOsString.value.toLowerCase().includes('linux'))
 
 const liveTelemetryProvider = computed(() => {
   const p = store.latestTelemetry?.provider?.trim().toLowerCase()
@@ -423,13 +374,10 @@ const telemetryRecommendation = computed<{
     </div>
 
     <div class="gbs-grid-2">
-      <!-- Diagnostics & UAC -->
+      <!-- Diagnostics -->
       <AyuCard variant="elevated" padding="lg">
         <div class="gbs-card-head">
-          <h2 class="gbs-section-title">Diagnostics &amp; Privileges</h2>
-          <AyuButton size="sm" variant="secondary" @click="store.uacModalOpen = true">
-            Preview UAC Modal
-          </AyuButton>
+          <h2 class="gbs-section-title">Diagnostics</h2>
         </div>
         <AyuDataList :items="diagItems" orientation="horizontal" size="2" />
       </AyuCard>
@@ -625,60 +573,6 @@ const telemetryRecommendation = computed<{
         <p v-if="lhmExePath" class="gbs-muted-sm">
           Executable: <code class="gbs-path-code">{{ lhmExePath }}</code>
         </p>
-      </div>
-    </AyuCard>
-
-    <!-- Dedicated PresentMon Setup Section -->
-    <AyuCard variant="elevated" padding="lg">
-      <div class="gbs-card-head">
-        <h2 class="gbs-section-title">PresentMon Setup</h2>
-        <AyuBadge tone="info" variant="soft" mono>Windows ETW</AyuBadge>
-      </div>
-      <div class="gbs-stack">
-        <p class="gbs-muted-sm">
-          Tach uses Intel PresentMon to capture low-overhead frame times, 1% lows, and stutter metrics during gaming benchmarks.
-        </p>
-        <div class="gbs-file-row">
-          <div class="gbs-file-input">
-            <AyuInput
-              v-model="draft.presentmonPath"
-              label="PresentMon Executable Path"
-              mono
-              placeholder="C:\Tools\PresentMon\PresentMon.exe"
-            />
-          </div>
-          <input
-            ref="presentmonInputRef"
-            type="file"
-            accept=".exe"
-            class="gbs-hidden-file"
-            aria-label="Select PresentMon executable"
-            @change="onPresentmonFileSelected"
-          />
-          <AyuButton type="button" variant="secondary" @click="triggerPresentmonBrowse">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
-            </svg>
-            Browse .exe
-          </AyuButton>
-          <AyuButton
-            type="button"
-            variant="primary"
-            :loading="downloadingPresentmon"
-            @click="handleDownloadPresentmon"
-          >
-            Download Latest
-          </AyuButton>
-        </div>
-        <p v-if="presentmonToolPath || (draft.presentmonPath && draft.presentmonPath !== 'PresentMon.exe')" class="gbs-muted-sm">
-          Executable: <code class="gbs-path-code">{{ presentmonToolPath || draft.presentmonPath }}</code>
-        </p>
-        <ol class="gbs-setup-steps">
-          <li>Download the official console release (<code>PresentMon-*.exe</code>) from <a class="gbs-ext-link" :href="PRESENTMON_RELEASES_URL" target="_blank" rel="noopener noreferrer" @click.prevent="openExternalLink(PRESENTMON_RELEASES_URL)">Intel PresentMon on GitHub Releases</a>.</li>
-          <li>Place the executable in a permanent local folder (for example, <code>C:\Tools\PresentMon\PresentMon.exe</code>) and select it with <strong>Browse .exe</strong> above.</li>
-          <li>Run Tach as <strong>Administrator</strong> when capturing live games so PresentMon can access Windows ETW frame events.</li>
-          <li>Click <strong>Save Settings</strong> to store the path locally for automatic invocation.</li>
-        </ol>
       </div>
     </AyuCard>
   </section>

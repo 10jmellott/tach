@@ -2,7 +2,6 @@ pub mod catalog;
 pub mod comfyui;
 pub mod commands;
 pub mod db;
-pub mod elevation;
 pub mod exporter;
 pub mod gaming;
 pub mod llm;
@@ -33,18 +32,9 @@ pub fn run() {
             let db_path = data_dir.join("benchmark_studio.db");
             let artifacts_dir = data_dir.join("artifacts");
 
-            let relaunch_target = elevation::RelaunchSignalTarget::from_args(std::env::args_os());
             let db = match Database::open(db_path, artifacts_dir) {
-                Ok(db) => {
-                    if let Some(target) = relaunch_target.as_ref() {
-                        elevation::notify_parent_ready(target);
-                    }
-                    Arc::new(db)
-                }
+                Ok(db) => Arc::new(db),
                 Err(err) => {
-                    if let Some(target) = relaunch_target.as_ref() {
-                        elevation::notify_parent_failed(target, &err);
-                    }
                     panic!("failed to initialize Tach SQLite database: {err}");
                 }
             };
@@ -63,8 +53,6 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            commands::get_elevation_status,
-            commands::request_admin_relaunch,
             commands::detect_system_info,
             commands::detect_displays,
             commands::list_profiles,
