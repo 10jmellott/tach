@@ -56,7 +56,7 @@ describe('Tach UI & Design System Contracts', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('Tach')
-    expect(wrapper.text()).toContain('Active System Record')
+    expect(wrapper.text()).toContain('Active System Overview')
     expect(wrapper.text()).not.toContain('Measured Performance')
     expect(wrapper.text()).not.toContain('Pre-Swap Execution Checklist')
     expect(document.title).toBe('Overview | Tach')
@@ -68,7 +68,7 @@ describe('Tach UI & Design System Contracts', () => {
       { label: 'Hardware', heading: 'Hardware Catalog & Profiles', title: 'Hardware | Tach' },
       { label: 'Compare', heading: 'Compare Profiles', title: 'Compare | Tach' },
       { label: 'Settings', heading: 'Settings', title: 'Settings | Tach' },
-      { label: 'Overview', heading: 'Active System Record', title: 'Overview | Tach' },
+      { label: 'Overview', heading: 'Active System Overview', title: 'Overview | Tach' },
     ]
 
     for (const target of navTargets) {

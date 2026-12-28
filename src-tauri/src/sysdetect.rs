@@ -307,7 +307,6 @@ mod windows_impl {
                 return t
                     .split(':')
                     .nth(1)?
-                    .trim()
                     .split_whitespace()
                     .next()?
                     .parse::<i64>()

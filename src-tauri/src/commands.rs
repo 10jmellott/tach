@@ -610,7 +610,7 @@ pub async fn download_latest_tool(
             return Err("Extracted archive did not contain LibreHardwareMonitor.exe.".to_string());
         }
 
-        return Ok(crate::models::ToolDownloadResult {
+        Ok(crate::models::ToolDownloadResult {
             tool: tool_key,
             version: release.tag_name.clone(),
             exe_path: exe_str,
@@ -618,7 +618,7 @@ pub async fn download_latest_tool(
                 "Downloaded LibreHardwareMonitor {}. Launch it as Administrator to report GPU sensors.",
                 release.tag_name
             ),
-        });
+        })
     }
 
     #[cfg(not(windows))]
@@ -846,10 +846,10 @@ pub fn launch_lhm(state: State<'_, AppState>) -> Result<String, String> {
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .map_err(|e| format!("Failed to launch LibreHardwareMonitor: {e}"))?;
-        return Ok(
+        Ok(
             "Requested Windows UAC launch for LibreHardwareMonitor (minimized with web server on port 8085)."
                 .to_string(),
-        );
+        )
     }
 
     #[cfg(not(windows))]

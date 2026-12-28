@@ -251,7 +251,11 @@ pub fn parse_rocm_smi_json(stdout: &str) -> Option<RawGpuReading> {
             let kl = k.to_ascii_lowercase();
             if needles.iter().all(|n| kl.contains(n)) {
                 let s = v.as_str()?;
-                let digits: String = s
+                let source = match (s.find('('), s.rfind(')')) {
+                    (Some(open), Some(close)) if close > open + 1 => &s[open + 1..close],
+                    _ => s,
+                };
+                let digits: String = source
                     .chars()
                     .skip_while(|c| !c.is_ascii_digit())
                     .take_while(|c| c.is_ascii_digit() || *c == '.')
