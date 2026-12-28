@@ -1462,18 +1462,19 @@ describe('Tach UI & Design System Contracts', () => {
       'Quick Test LLM',
       JSON.stringify({ modelName: 'llama3.2:latest', endpointType: 'openai', numCtx: 4096, targetInputTokens: 512, maxTokens: 128 }),
     )
-    const savedIterations = store.settings.measuredIterations
+    const savedIterations = 3
+    store.settings = { ...store.settings, measuredIterations: savedIterations }
     const startRunSpy = vi.spyOn(bridge, 'startRun').mockResolvedValue({
-      phase: 'preflight',
+      phase: 'measured_run',
       runId: 'quick-test-run-1',
       profileId: profile.id,
       presetId: preset.id,
-      iteration: 0,
+      iteration: 1,
       totalIterations: 1,
-      progressPct: 5,
-      message: 'Preflight checks…',
+      progressPct: 35,
+      message: 'Measured iteration 1/1…',
       dryRun: false,
-      currentStep: 0,
+      currentStep: 12,
       totalSteps: 128,
       latestTtftMs: null,
       latestDecodeTps: null,
@@ -1499,6 +1500,11 @@ describe('Tach UI & Design System Contracts', () => {
     expect(store.selectedPresetId).toBe(preset.id)
     expect(store.activeView).toBe('monitor')
     expect(store.settings.measuredIterations).toBe(savedIterations)
+
+    const metricsRow = wrapper.findAll('tr').find((tr) => tr.text().includes('Quick Test LLM'))
+    expect(metricsRow).toBeTruthy()
+    expect(metricsRow!.text()).toContain('1/1')
+    expect(metricsRow!.text()).not.toContain('1/3')
 
     store.orchestratorState = { ...store.orchestratorState, phase: 'idle' }
     await store.deletePreset(preset.id)

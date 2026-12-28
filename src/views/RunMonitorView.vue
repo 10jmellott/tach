@@ -744,7 +744,11 @@ const metricsRows = computed<TableRow[]>(() => {
               : '-'
 
       const benchTotalIterations =
-        b.moduleType === 'comfyui' && !presetHasRandomSeeds(b.configJson) ? 1 : totalIterations.value
+        isActive && store.orchestratorState.totalIterations > 0
+          ? store.orchestratorState.totalIterations
+          : b.moduleType === 'comfyui' && !presetHasRandomSeeds(b.configJson)
+            ? 1
+            : totalIterations.value
       const iteration = isActive
         ? `${store.orchestratorState.iteration}/${benchTotalIterations}`
         : latestRun
