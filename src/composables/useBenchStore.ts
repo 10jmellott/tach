@@ -119,6 +119,9 @@ const runFailureAlert = ref<{ title: string; message: string; runId: string | nu
 const pendingRunId = ref<string | null>(null)
 const selectedPresetId = ref<string>('')
 const runQueue = ref<string[]>([])
+const runStartedAtMs = ref<number | null>(null)
+const iterationStartedAtMs = ref<number | null>(null)
+const completedIterationDurationsMs = ref<number[]>([])
 let activeQueueProfileId = ''
 let activeQueueDryRun = false
 
@@ -218,6 +221,9 @@ const store = reactive({
   pendingRunId,
   selectedPresetId,
   runQueue,
+  runStartedAtMs,
+  iterationStartedAtMs,
+  completedIterationDurationsMs,
   init: async () => {
     if (initialized.value) return
     initialized.value = true
@@ -433,8 +439,35 @@ const store = reactive({
           telemetryHistory.value = [...telemetryHistory.value.slice(-119), sample]
         })
         await bridge.onRunState(async (nextState) => {
+          const prev = orchestratorState.value
+          const nowMs = Date.now()
+          const isPrevActive = ['preflight', 'idle_baseline', 'warmup_run', 'cooldown_gate', 'measured_run', 'finalize'].includes(prev.phase)
+          const isNextActive = ['preflight', 'idle_baseline', 'warmup_run', 'cooldown_gate', 'measured_run', 'finalize'].includes(nextState.phase)
+
+          if (!isPrevActive && isNextActive) {
+            runStartedAtMs.value = nowMs
+            iterationStartedAtMs.value = null
+            completedIterationDurationsMs.value = []
+          }
+          if (nextState.phase === 'measured_run' && (prev.phase !== 'measured_run' || prev.iteration !== nextState.iteration)) {
+            iterationStartedAtMs.value = nowMs
+          }
+          if (prev.phase === 'measured_run' && nextState.phase !== 'measured_run') {
+            if (iterationStartedAtMs.value !== null) {
+              const dur = nowMs - iterationStartedAtMs.value
+              if (dur > 0) {
+                completedIterationDurationsMs.value = [...completedIterationDurationsMs.value, dur]
+              }
+            }
+            if (isNextActive) {
+              void store.refreshRunsAndCompare()
+            }
+          }
+
           orchestratorState.value = nextState
           if (nextState.phase === 'complete' || nextState.phase === 'aborted' || nextState.phase === 'failed' || nextState.phase === 'failed_oom') {
+            runStartedAtMs.value = null
+            iterationStartedAtMs.value = null
             await store.refreshRunsAndCompare()
             if (nextState.phase === 'complete' && runQueue.value.length > 0) {
               const nextPresetId = runQueue.value.shift()!
@@ -571,7 +604,11 @@ const store = reactive({
     thermalAlert.value = null
     runFailureAlert.value = null
     selectedPresetId.value = presetId
+    const nowMs = Date.now()
+    runStartedAtMs.value = nowMs
+    completedIterationDurationsMs.value = []
     const next = await bridge.startRun(profileId, presetId, dryRun)
+    iterationStartedAtMs.value = next.phase === 'measured_run' ? nowMs : null
     orchestratorState.value = next
     return next
   },

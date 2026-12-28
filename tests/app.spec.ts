@@ -1396,4 +1396,114 @@ describe('Tach UI & Design System Contracts', () => {
       await flushPromises()
     }
   })
+
+  it('displays highlighted GPU telemetry, benchmark results so far, and dual ETAs during MEASURED_RUN and updates with each measurement', async () => {
+    const store = useBenchStore()
+    const wrapper = mount(App)
+    await flushPromises()
+
+    setActiveView('monitor')
+    await flushPromises()
+
+    const preset = await store.createPreset(
+      'llm',
+      'Live Metrics Test LLM',
+      JSON.stringify({ modelName: 'test-live-model', endpointType: 'ollama' })
+    )
+    const now = Date.now()
+    store.runStartedAtMs = now - 10_000
+    store.iterationStartedAtMs = now - 4_000
+    store.completedIterationDurationsMs = [8_000]
+    store.orchestratorState = {
+      phase: 'measured_run',
+      runId: 'run-live-2',
+      profileId: store.activeProfileId,
+      presetId: preset.id,
+      iteration: 2,
+      totalIterations: 3,
+      progressPct: 50,
+      message: 'Measured iteration 2/3',
+      dryRun: false,
+      currentStep: 25,
+      totalSteps: 50,
+      latestTtftMs: 42.5,
+      latestDecodeTps: 91.2,
+      latestFps: null,
+      latestFrameTimeMs: null,
+      updatedAtUtc: new Date(now).toISOString(),
+    }
+    store.telemetryHistory = [
+      {
+        id: 101,
+        runId: 'run-live-2',
+        elapsedMs: 4000,
+        timestampUtc: new Date(now).toISOString(),
+        provider: 'nvml',
+        gpuTempC: 68.5,
+        hotspotTempC: 81.0,
+        memTempC: 76.0,
+        powerW: 295.4,
+        coreClockMhz: 2685,
+        memClockMhz: 11200,
+        fanRpm: 1650,
+        fanPct: 58,
+        gpuUtilPct: 98.5,
+        vramUsedMb: 10240,
+        cpuTempC: 61.0,
+        cpuPowerW: 72.5,
+        cpuUtilPct: 24.0,
+        ramUsedGb: 18.4,
+        throttleFlags: 0,
+      },
+    ]
+    await flushPromises()
+
+    // Dual ETA estimates are shown separately (current iteration vs all iterations)
+    const etaIter = wrapper.find('[data-testid="eta-current-iter"]')
+    const etaAll = wrapper.find('[data-testid="eta-all-iters"]')
+    expect(etaIter.exists()).toBe(true)
+    expect(etaAll.exists()).toBe(true)
+    expect(etaIter.text()).toBe('4s')
+    expect(etaAll.text()).toBe('12s')
+
+    // Benchmark results so far highlight live decode speed and TTFT
+    const resultsCard = wrapper.find('[data-testid="results-so-far-card"]')
+    expect(resultsCard.exists()).toBe(true)
+    expect(resultsCard.text()).toContain('91.2')
+    expect(resultsCard.text()).toContain('42.5')
+
+    // All measured GPU metrics and reported system sensors appear as highlighted tiles
+    const gpuCard = wrapper.find('[data-testid="gpu-telemetry-card"]')
+    expect(gpuCard.exists()).toBe(true)
+    expect(gpuCard.text()).toContain('68.5')
+    expect(gpuCard.text()).toContain('81.0')
+    expect(gpuCard.text()).toContain('76.0')
+    expect(gpuCard.text()).toContain('295.4')
+    expect(gpuCard.text()).toContain('2685')
+    expect(gpuCard.text()).toContain('11200')
+    expect(gpuCard.text()).toContain('1650')
+    expect(gpuCard.text()).toContain('98.5')
+    expect(gpuCard.text()).toContain('10240')
+    expect(gpuCard.text()).toContain('NONE')
+    expect(wrapper.find('[data-testid="system-telemetry-grid"]').text()).toContain('61.0')
+
+    // New telemetry measurement updates the displayed GPU metrics immediately
+    store.telemetryHistory = [
+      ...store.telemetryHistory,
+      {
+        ...store.telemetryHistory[0]!,
+        id: 102,
+        gpuTempC: 73.2,
+        powerW: 318.0,
+        throttleFlags: 2,
+      },
+    ]
+    await flushPromises()
+    expect(gpuCard.text()).toContain('73.2')
+    expect(gpuCard.text()).toContain('318.0')
+    expect(gpuCard.text()).toContain('0x2')
+
+    store.orchestratorState = { ...store.orchestratorState, phase: 'idle' }
+    await store.deletePreset(preset.id)
+  })
 })
