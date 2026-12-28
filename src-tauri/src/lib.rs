@@ -7,6 +7,7 @@ pub mod exporter;
 pub mod gaming;
 pub mod llm;
 pub mod models;
+pub mod native_bench;
 pub mod network;
 pub mod orchestrator;
 pub mod stats;
@@ -57,6 +58,7 @@ pub fn run() {
                 db,
                 telemetry,
                 orchestrator,
+                graphics_probe: std::sync::Mutex::new(None),
             });
             Ok(())
         })
@@ -91,6 +93,7 @@ pub fn run() {
             commands::validate_comfyui_workflows_cmd,
             commands::upload_comfyui_image_cmd,
             commands::import_presentmon_csv,
+            commands::probe_native_graphics_backends,
             commands::get_comparison_report,
             commands::export_report,
             commands::seed_demo_data,

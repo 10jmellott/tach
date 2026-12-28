@@ -17,6 +17,7 @@ import { useBenchStore } from '@/composables/useBenchStore'
 import RunDetailPage from '@/views/RunDetailPage.vue'
 import { groupRuns, type RunGroup } from '@/utils/runGroups'
 import { downloadTextFile, exportProfileReport, profileSlug, type ProfileExportFormat } from '@/utils/profileExport'
+import { isNativeRasterPreset } from '@/utils/gamingBench'
 
 const store = useBenchStore()
 const toast = useToast()
@@ -31,23 +32,23 @@ const deletingRun = ref(false)
 
 const importOpen = ref(false)
 const importForm = ref({
-  presetId: 'GAME-POE2-4K',
-  gameTitle: 'Path of Exile 2',
+  presetId: 'IMPORT-GAME-CSV',
+  gameTitle: 'External Game Capture',
   api: 'DirectX 12',
-  resolution: '3840x2160',
+  resolution: '2560x1440',
   presetLabel: 'High',
   upscalerMode: 'Native (100%)',
   rtEnabled: false,
   avgPowerW: '320',
   csvContent:
-    'Application,PresentMode,SyncInterval,MsBetweenPresents,MsBetweenDisplayChange,MsGpuActive,MsUntilRenderComplete\nPathOfExile2.exe,Hardware Composed: Independent Flip,0,12.8,13.9,12.1,12.4\nPathOfExile2.exe,Hardware Composed: Independent Flip,0,13.1,13.9,12.4,12.6\nPathOfExile2.exe,Hardware Composed: Independent Flip,0,12.5,13.9,11.9,12.2\nPathOfExile2.exe,Hardware Composed: Independent Flip,0,34.8,27.8,14.2,15.0',
+    'Application,PresentMode,SyncInterval,MsBetweenPresents,MsBetweenDisplayChange,MsGpuActive,MsUntilRenderComplete\nExternalGame.exe,Hardware Composed: Independent Flip,0,12.8,13.9,12.1,12.4\nExternalGame.exe,Hardware Composed: Independent Flip,0,13.1,13.9,12.4,12.6\nExternalGame.exe,Hardware Composed: Independent Flip,0,12.5,13.9,11.9,12.2\nExternalGame.exe,Hardware Composed: Independent Flip,0,34.8,27.8,14.2,15.0',
 })
 
 const moduleOptions = [
   { value: 'all', label: 'All Modules' },
   { value: 'llm', label: 'LLM Inference' },
   { value: 'comfyui', label: 'ComfyUI Generative' },
-  { value: 'gaming', label: 'Gaming / PresentMon' },
+  { value: 'gaming', label: 'Gaming / Raster' },
 ]
 
 const profileOptions = computed(() => [
@@ -60,10 +61,26 @@ const effectiveProfileId = computed(() =>
   profileFilter.value === 'active' ? store.activeProfileId : profileFilter.value
 )
 
-const gamingPresetOptions = computed(() =>
-  store.presets
-    .filter((p) => p.moduleType === 'gaming')
+const gamingPresetOptions = computed(() => {
+  const importable = store.presets
+    .filter((p) => p.moduleType === 'gaming' && !isNativeRasterPreset(p.configJson))
     .map((p) => ({ value: p.id, label: `${p.id} — ${p.presetName}` }))
+  importable.push({
+    value: '__new_import__',
+    label: '+ Create new import-only preset from Game Title',
+  })
+  return importable
+})
+
+watch(
+  gamingPresetOptions,
+  (opts) => {
+    if (!opts.length) return
+    if (!opts.some((o) => o.value === importForm.value.presetId)) {
+      importForm.value.presetId = opts[0]!.value
+    }
+  },
+  { immediate: true }
 )
 
 const cols: TableColumn[] = [
@@ -73,6 +90,7 @@ const cols: TableColumn[] = [
   { key: 'iterations', label: 'Iterations', mono: true },
   { key: 'moduleType', label: 'Module', mono: true },
   { key: 'metric', label: 'Result', mono: true },
+  { key: 'low1pct', label: '1% Low', mono: true },
   { key: 'efficiency', label: 'Efficiency', mono: true },
   { key: 'cv', label: 'CV%', mono: true },
   { key: 'status', label: 'Status' },
@@ -123,6 +141,7 @@ const rows = computed(() =>
     iterations: String(g.runs.length),
     moduleType: g.moduleType === 'comfyui' ? 'IMG' : g.moduleType.toUpperCase(),
     metric: g.primaryMedian != null ? `${g.primaryMedian.toFixed(2)} ${g.primaryMetricLabel} (median)` : '—',
+    low1pct: g.low1pctMedian != null ? `${g.low1pctMedian.toFixed(1)} FPS` : '—',
     efficiency: g.efficiencyMedian != null ? `${g.efficiencyMedian.toFixed(2)} ${g.efficiencyLabel}` : '—',
     cv: g.cvPct != null ? `${g.cvPct.toFixed(1)}%` : '—',
     unstable: g.cvPct != null && g.cvPct > 5,
@@ -179,9 +198,28 @@ async function handleExport(format: ProfileExportFormat) {
 
 async function handleImportCsv() {
   try {
+    let targetPresetId = importForm.value.presetId
+    if (targetPresetId === '__new_import__') {
+      const title = importForm.value.gameTitle.trim() || 'External Game Capture'
+      const created = await store.createPreset(
+        'gaming',
+        `${title} (${importForm.value.resolution})`,
+        JSON.stringify({
+          importOnly: true,
+          captureMode: 'imported',
+          gameTitle: title,
+          api: importForm.value.api,
+          resolution: importForm.value.resolution,
+          presetLabel: importForm.value.presetLabel,
+          upscalerMode: importForm.value.upscalerMode,
+        })
+      )
+      targetPresetId = created.id
+      importForm.value.presetId = created.id
+    }
     const cap = await store.importPresentMonCsv({
       profileId: store.activeProfileId,
-      presetId: importForm.value.presetId,
+      presetId: targetPresetId,
       gameTitle: importForm.value.gameTitle,
       api: importForm.value.api,
       resolution: importForm.value.resolution,

@@ -12,6 +12,7 @@ import {
 } from '@10jmellott/ayu-radix'
 import type { AyuAppearance } from '@10jmellott/ayu-radix'
 import { useBenchStore } from '@/composables/useBenchStore'
+import { isNativeRasterPreset } from '@/utils/gamingBench'
 import type { ViewId } from '@/types/bench'
 import TachLogo from '@/components/TachLogo.vue'
 import UacElevationModal from '@/components/UacElevationModal.vue'
@@ -186,7 +187,14 @@ const navSections = computed<SidebarNavSection[]>(() => [
         icon: 'terminal',
         badge: store.isRunActive ? 'LIVE' : undefined,
       },
-      { id: 'suite', label: 'Benchmarks', icon: 'widgets', badge: store.presets.filter((p) => p.moduleType !== 'gaming').length },
+      {
+        id: 'suite',
+        label: 'Benchmarks',
+        icon: 'widgets',
+        badge: store.presets.filter(
+          (p) => !p.isArchived && (p.moduleType !== 'gaming' || isNativeRasterPreset(p.configJson))
+        ).length,
+      },
       {
         id: 'history',
         label: 'Results',

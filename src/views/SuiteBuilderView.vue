@@ -26,7 +26,24 @@ import {
   type ComfyInputField,
   type ComfyNodeGroup,
 } from '@/utils/comfyWorkflow'
-import type { ComfyWorkflowValidation, OllamaPullProgress, SuitePreset } from '@/types/bench'
+import {
+  apiLabel,
+  computeInternalResolution,
+  formatAutoBenchmarkName,
+  formatUpscalerBadge,
+  getApiAvailability,
+  GRAPHICS_APIS,
+  isNativeRasterPreset,
+  MSAA_OPTIONS,
+  parseNativeBenchConfig,
+  RASTER_QUALITIES,
+  RASTER_RESOLUTIONS,
+  RASTER_SCENES,
+  RENDER_SCALE_OPTIONS,
+  sceneLabel,
+  UPSCALER_MODES,
+} from '@/utils/gamingBench'
+import type { ComfyWorkflowValidation, NativeBenchConfig, OllamaPullProgress, SuitePreset } from '@/types/bench'
 
 const store = useBenchStore()
 const toast = useToast()
@@ -51,7 +68,7 @@ const dialogComfyValidation = ref<ComfyWorkflowValidation | null>(null)
 
 const editorOpen = ref(false)
 const editingBenchmark = ref<SuitePreset | null>(null)
-const creatingModuleType = ref<'llm' | 'comfyui' | null>(null)
+const creatingModuleType = ref<'llm' | 'comfyui' | 'gaming' | null>(null)
 const newPresetName = ref('')
 const selectedPromptLabel = ref('')
 const showArchived = ref(false)
@@ -100,10 +117,10 @@ const totalComfyFields = computed(() =>
   comfyNodeGroups.value.reduce((acc, g) => acc + g.fields.length, 0)
 )
 
-const activeDialogModule = computed<'llm' | 'comfyui' | null>(() => {
+const activeDialogModule = computed<'llm' | 'comfyui' | 'gaming' | null>(() => {
   if (creatingModuleType.value) return creatingModuleType.value
   const mt = editingBenchmark.value?.moduleType
-  return mt === 'llm' || mt === 'comfyui' ? mt : null
+  return mt === 'llm' || mt === 'comfyui' || mt === 'gaming' ? mt : null
 })
 
 const editingHasRuns = computed(() => {
@@ -138,11 +155,44 @@ const imgForm = reactive({
   workflowJson: '',
 })
 
+const gamingForm = reactive({
+  scene: 'fur_torus',
+  api: 'auto',
+  resolution: '2560x1440',
+  fullscreen: false,
+  quality: 'high',
+  msaa: '1',
+  upscaler: 'none',
+  renderScalePct: '100',
+  sharpness: '0.5',
+  vsync: false,
+  durationS: '20',
+  warmupS: '3',
+  showOverlay: true,
+})
+
+const gamingPreviewRes = computed(() =>
+  computeInternalResolution(
+    gamingForm.resolution,
+    Number(gamingForm.renderScalePct) || 100,
+    gamingForm.upscaler
+  )
+)
+
+const gamingFormApiCheck = computed(() =>
+  getApiAvailability(gamingForm.api, store.nativeGraphicsProbe)
+)
+
 const llmBenchmarks = computed(() =>
   store.presets.filter((p) => p.moduleType === 'llm' && (showArchived.value || !p.isArchived))
 )
 const imgBenchmarks = computed(() =>
   store.presets.filter((p) => p.moduleType === 'comfyui' && (showArchived.value || !p.isArchived))
+)
+const gamingBenchmarks = computed(() =>
+  store.presets.filter(
+    (p) => p.moduleType === 'gaming' && isNativeRasterPreset(p.configJson) && (showArchived.value || !p.isArchived)
+  )
 )
 const archivedLlmCount = computed(() =>
   store.presets.filter((p) => p.moduleType === 'llm' && p.isArchived).length
@@ -150,11 +200,14 @@ const archivedLlmCount = computed(() =>
 const archivedImgCount = computed(() =>
   store.presets.filter((p) => p.moduleType === 'comfyui' && p.isArchived).length
 )
+const archivedGamingCount = computed(() =>
+  store.presets.filter((p) => p.moduleType === 'gaming' && isNativeRasterPreset(p.configJson) && p.isArchived).length
+)
 
 const tabs = computed<TabItem[]>(() => [
   { id: 'llm', label: 'LLM Benchmarks', icon: 'code', badge: llmBenchmarks.value.length },
   { id: 'comfyui', label: 'Image (ComfyUI)', icon: 'palette', badge: imgBenchmarks.value.length },
-  { id: 'gaming', label: 'Games', icon: 'desktop' },
+  { id: 'gaming', label: 'Gaming / Raster', icon: 'desktop', badge: gamingBenchmarks.value.length },
 ])
 
 function parseCfg(json: string): Record<string, unknown> {
@@ -266,6 +319,40 @@ const imgRows = computed<TableRow[]>(() =>
   })
 )
 
+const gamingCols: TableColumn[] = [
+  { key: 'name', label: 'Benchmark' },
+  { key: 'scene', label: 'Scene' },
+  { key: 'api', label: 'API', mono: true },
+  { key: 'status', label: 'Status' },
+  { key: 'resolution', label: 'Resolution', mono: true },
+  { key: 'upscaler', label: 'Upscaler', mono: true },
+  { key: 'quality', label: 'Quality / MSAA', mono: true },
+  { key: 'duration', label: 'Duration', mono: true },
+  { key: 'actions', label: '' },
+]
+
+const gamingRows = computed<TableRow[]>(() =>
+  gamingBenchmarks.value.map((p) => {
+    const cfg = parseNativeBenchConfig(p.configJson)
+    const res = computeInternalResolution(cfg.resolution, cfg.renderScalePct, cfg.upscaler)
+    const qualityTitle = `${cfg.quality.charAt(0).toUpperCase()}${cfg.quality.slice(1)}`
+    return {
+      id: p.id,
+      name: p.presetName,
+      scene: sceneLabel(cfg.scene),
+      api: apiLabel(cfg.api),
+      apiCheck: getApiAvailability(cfg.api, store.nativeGraphicsProbe),
+      resolution: res.label,
+      upscaler: formatUpscalerBadge(cfg),
+      quality: `${qualityTitle}${cfg.msaa > 1 ? ` · ${cfg.msaa}× MSAA` : ''}`,
+      duration: `${cfg.durationS}s`,
+      isLocked: p.isLocked,
+      isArchived: p.isArchived,
+      raw: p,
+    }
+  })
+)
+
 async function refreshOllamaModels() {
   loadingModels.value = true
   try {
@@ -355,6 +442,7 @@ onMounted(async () => {
   })
   void refreshOllamaModels()
   void validateAllComfyBenchmarks()
+  void store.probeNativeGraphics()
 })
 
 onUnmounted(() => {
@@ -362,7 +450,7 @@ onUnmounted(() => {
   unlistenPull = null
 })
 
-function openCreator(moduleType: 'llm' | 'comfyui') {
+function openCreator(moduleType: 'llm' | 'comfyui' | 'gaming') {
   editingBenchmark.value = null
   creatingModuleType.value = moduleType
   newPresetName.value = ''
@@ -384,6 +472,23 @@ function openCreator(moduleType: 'llm' | 'comfyui') {
       prompt: BUILT_IN_PROMPTS[0]?.prompt ?? '',
     })
     if (!ollamaReachable.value) void refreshOllamaModels()
+  } else if (moduleType === 'gaming') {
+    Object.assign(gamingForm, {
+      scene: 'fur_torus',
+      api: store.nativeGraphicsProbe?.recommendedApi ?? 'auto',
+      resolution: '2560x1440',
+      fullscreen: false,
+      quality: 'high',
+      msaa: '1',
+      upscaler: 'none',
+      renderScalePct: '100',
+      sharpness: '0.5',
+      vsync: false,
+      durationS: '20',
+      warmupS: '3',
+      showOverlay: true,
+    })
+    if (!store.nativeGraphicsProbe) void store.probeNativeGraphics()
   } else {
     imgForm.workflowJson = ''
   }
@@ -414,6 +519,24 @@ function openEditor(preset: SuitePreset) {
     if (!ollamaReachable.value && llmForm.endpointType === 'ollama') {
       void refreshOllamaModels()
     }
+  } else if (preset.moduleType === 'gaming') {
+    const cfg = parseNativeBenchConfig(preset.configJson)
+    Object.assign(gamingForm, {
+      scene: cfg.scene,
+      api: cfg.api,
+      resolution: cfg.resolution,
+      fullscreen: cfg.fullscreen,
+      quality: cfg.quality,
+      msaa: String(cfg.msaa),
+      upscaler: cfg.upscaler,
+      renderScalePct: String(cfg.renderScalePct),
+      sharpness: String(cfg.sharpness),
+      vsync: cfg.vsync,
+      durationS: String(cfg.durationS),
+      warmupS: String(cfg.warmupS),
+      showOverlay: cfg.showOverlay,
+    })
+    if (!store.nativeGraphicsProbe) void store.probeNativeGraphics()
   } else {
     const wfJson = getComfyWorkflowJsonFromConfig(c)
     imgForm.workflowJson = wfJson
@@ -434,6 +557,10 @@ function clampInputTokens(value: string | number): number {
 }
 
 function autofillBenchmarkName() {
+  if (activeDialogModule.value === 'gaming') {
+    newPresetName.value = formatAutoBenchmarkName(buildGamingConfigPayload())
+    return
+  }
   const model = llmForm.modelName.trim()
   const label = selectedPromptLabel.value || 'Custom Prompt'
   newPresetName.value = model ? `${model} - ${label}` : label
@@ -553,6 +680,32 @@ function buildComfyConfigPayload(): Record<string, unknown> {
   }
 }
 
+function clampRange(raw: string | number, fallback: number, min: number, max: number): number {
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(max, Math.max(min, n))
+}
+
+function buildGamingConfigPayload(): NativeBenchConfig {
+  return parseNativeBenchConfig(
+    JSON.stringify({
+      scene: gamingForm.scene,
+      api: gamingForm.api,
+      resolution: gamingForm.resolution,
+      fullscreen: gamingForm.fullscreen,
+      quality: gamingForm.quality,
+      msaa: Number(gamingForm.msaa) >= 4 ? 4 : 1,
+      upscaler: gamingForm.upscaler,
+      renderScalePct: Math.round(clampRange(gamingForm.renderScalePct, 100, 33, 200)),
+      sharpness: Number(clampRange(gamingForm.sharpness, 0.5, 0, 1).toFixed(2)),
+      vsync: gamingForm.vsync,
+      durationS: Math.round(clampRange(gamingForm.durationS, 20, 5, 300)),
+      warmupS: Math.round(clampRange(gamingForm.warmupS, 3, 0, 30)),
+      showOverlay: gamingForm.showOverlay,
+    })
+  )
+}
+
 async function toggleArchivePreset(preset: SuitePreset) {
   if (!preset.isArchived && confirmAction.value !== 'archive') {
     confirmAction.value = 'archive'
@@ -582,7 +735,7 @@ async function toggleArchivePreset(preset: SuitePreset) {
 
 async function duplicatePreset(preset: SuitePreset) {
   const moduleType = preset.moduleType
-  if (moduleType !== 'llm' && moduleType !== 'comfyui') return
+  if (moduleType !== 'llm' && moduleType !== 'comfyui' && moduleType !== 'gaming') return
 
   const cfgObj =
     moduleType === 'llm'
@@ -596,7 +749,9 @@ async function duplicatePreset(preset: SuitePreset) {
           seed: Number(llmForm.seed) || 42,
           prompt: llmForm.prompt,
         }
-      : buildComfyConfigPayload()
+      : moduleType === 'gaming'
+        ? buildGamingConfigPayload()
+        : buildComfyConfigPayload()
 
   const existing = parseCfg(preset.configJson)
   const nextCfg = { ...existing, ...cfgObj }
@@ -660,7 +815,9 @@ async function saveBenchmark() {
           seed: Number(llmForm.seed) || 42,
           prompt: llmForm.prompt,
         }
-      : buildComfyConfigPayload()
+      : moduleType === 'gaming'
+        ? buildGamingConfigPayload()
+        : buildComfyConfigPayload()
 
   if (creatingModuleType.value) {
     const trimmedName = newPresetName.value.trim()
@@ -752,7 +909,7 @@ async function pingEndpoint() {
       <div class="gbs-page-title-group">
         <h1 class="gbs-page-title">Benchmarks</h1>
         <p class="gbs-page-subtitle">
-          Configure LLM prompts and parameters, import ComfyUI API workflows, and tune each test before running.
+          Configure LLM prompts and parameters, import ComfyUI API workflows, and tune native raster benchmarks before running.
         </p>
       </div>
       <AyuButton variant="primary" @click="store.setActiveView('monitor')">
@@ -1016,22 +1173,162 @@ async function pingEndpoint() {
       </template>
 
       <template #gaming>
-        <AyuCard variant="panel" padding="lg">
-          <div class="gbs-card-head">
-            <div>
-              <h2 class="gbs-section-title">Game Benchmarks</h2>
-              <p class="gbs-muted-sm">Automated PresentMon frame-time capture for local games.</p>
+        <div class="gbs-stack">
+          <AyuCard variant="elevated" padding="lg">
+            <div class="gbs-card-head">
+              <div>
+                <h2 class="gbs-section-title">Native Graphics Backends (Rust / wgpu)</h2>
+                <p class="gbs-muted-sm">
+                  Renders deterministic synthetic 3D workloads in a native OS window via Vulkan, DirectX 12, OpenGL, or Metal — never inside the browser WebView.
+                </p>
+              </div>
+              <AyuButton
+                size="sm"
+                variant="secondary"
+                :loading="store.probingGraphics"
+                @click="store.probeNativeGraphics(true)"
+              >
+                <AyuIcon name="refresh" size="sm" />
+                Re-scan Backends
+              </AyuButton>
             </div>
-            <AyuBadge tone="neutral" variant="soft" mono>Coming soon</AyuBadge>
-          </div>
-        </AyuCard>
+            <AyuCallout
+              v-if="store.nativeGraphicsProbeError"
+              tone="error"
+              title="Graphics Backend Probe Failed"
+            >
+              <div class="gbs-callout-row">
+                <span>{{ store.nativeGraphicsProbeError }}</span>
+                <AyuButton
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  :loading="store.probingGraphics"
+                  @click="store.probeNativeGraphics(true)"
+                >
+                  <AyuIcon name="refresh" size="sm" />
+                  Retry Probe
+                </AyuButton>
+              </div>
+            </AyuCallout>
+            <div v-if="store.nativeGraphicsProbe?.backends.length" class="gbs-backend-grid">
+              <div
+                v-for="b in store.nativeGraphicsProbe.backends"
+                :key="b.api"
+                class="gbs-backend-pill"
+              >
+                <div class="gbs-backend-pill__head">
+                  <AyuBadge :tone="b.available ? 'success' : 'neutral'" variant="soft">
+                    {{ b.displayName }}
+                  </AyuBadge>
+                  <AyuBadge v-if="b.supportsTimestamps" tone="info" variant="soft" mono>
+                    GPU Timestamps
+                  </AyuBadge>
+                </div>
+                <div class="gbs-backend-pill__meta">
+                  <span class="gbs-backend-pill__adapter">{{ b.adapterName || 'Unavailable' }}</span>
+                  <span v-if="b.deviceType" class="gbs-muted-sm">{{ b.deviceType }}</span>
+                </div>
+              </div>
+            </div>
+            <p v-else-if="!store.nativeGraphicsProbeError" class="gbs-muted-sm">
+              {{ store.probingGraphics ? 'Scanning native graphics APIs…' : 'Probe pending — click Re-scan Backends to detect Vulkan, DirectX 12, OpenGL, and Metal adapters.' }}
+            </p>
+          </AyuCard>
+
+          <AyuCard variant="elevated" padding="lg">
+            <div class="gbs-card-head">
+              <div>
+                <h2 class="gbs-section-title">Native Raster Benchmarks</h2>
+                <p class="gbs-muted-sm">
+                  FurMark-style procedural stress scenes with spatial upscaling (FSR1, CAS, Bicubic, Bilinear), render scaling, MSAA, and per-frame CSV telemetry.
+                </p>
+              </div>
+              <div class="gbs-actions">
+                <AyuSwitch
+                  v-if="archivedGamingCount > 0 || showArchived"
+                  v-model="showArchived"
+                  :label="`Show archived (${archivedGamingCount})`"
+                />
+                <AyuButton
+                  size="sm"
+                  variant="primary"
+                  @click="openCreator('gaming')"
+                >
+                  <AyuIcon name="desktop" size="sm" />
+                  Add Raster Benchmark
+                </AyuButton>
+              </div>
+            </div>
+            <AyuTable
+              :columns="gamingCols"
+              :rows="gamingRows"
+              compact
+              striped
+              interactive
+              @row-click="openEditor($event.raw as SuitePreset)"
+            >
+              <template #cell-name="{ row }">
+                <div class="gbs-name-cell">
+                  <button
+                    type="button"
+                    class="gbs-row-link"
+                    @click.stop="openEditor(row.raw as SuitePreset)"
+                  >
+                    {{ row.name }}
+                  </button>
+                  <AyuBadge v-if="row.isArchived" tone="neutral" variant="soft">Archived</AyuBadge>
+                </div>
+              </template>
+              <template #cell-status="{ row }">
+                <AyuBadge
+                  v-if="(row.apiCheck as { status: string }).status === 'ready'"
+                  tone="success"
+                  variant="soft"
+                  :title="(row.apiCheck as { adapterLabel: string }).adapterLabel"
+                >
+                  Ready
+                </AyuBadge>
+                <AyuBadge
+                  v-else-if="(row.apiCheck as { status: string }).status === 'unavailable'"
+                  tone="warning"
+                  variant="soft"
+                  :title="(row.apiCheck as { adapterLabel: string }).adapterLabel"
+                >
+                  Unavailable
+                </AyuBadge>
+                <AyuBadge
+                  v-else
+                  tone="neutral"
+                  variant="soft"
+                  :title="(row.apiCheck as { adapterLabel: string }).adapterLabel"
+                >
+                  Pending
+                </AyuBadge>
+              </template>
+              <template #cell-actions="{ row }">
+                <div class="gbs-actions">
+                  <AyuButton
+                    v-if="!row.isArchived"
+                    size="sm"
+                    variant="soft"
+                    @click.stop="() => { store.selectedPresetId = row.id; store.setActiveView('monitor') }"
+                  >
+                    <AyuIcon name="terminal" size="sm" />
+                    Run
+                  </AyuButton>
+                </div>
+              </template>
+            </AyuTable>
+          </AyuCard>
+        </div>
       </template>
     </AyuTabs>
 
     <!-- Structured Benchmark Editor Dialog -->
     <AyuDialog
       v-model="editorOpen"
-      :title="creatingModuleType ? (creatingModuleType === 'llm' ? 'Add LLM Benchmark' : 'Add Image Benchmark') : (editingBenchmark?.presetName ?? 'Configure Benchmark')"
+      :title="creatingModuleType ? (creatingModuleType === 'llm' ? 'Add LLM Benchmark' : creatingModuleType === 'gaming' ? 'Add Raster Benchmark' : 'Add Image Benchmark') : (editingBenchmark?.presetName ?? 'Configure Benchmark')"
       :description="creatingModuleType ? 'Create a new reusable benchmark configuration.' : (editingBenchmark?.isLocked ? 'This benchmark has recorded runs so parameters are locked. You can still rename or archive it.' : 'Adjust name, parameters, and prompt template for this benchmark.')"
     >
       <div class="gbs-stack-sm" style="margin-bottom: var(--space-3)">
@@ -1040,17 +1337,17 @@ async function pingEndpoint() {
             <AyuInput
               v-model="newPresetName"
               label="Benchmark Name"
-              :placeholder="activeDialogModule === 'llm' ? 'e.g. Llama 3.2 — Short QA' : 'e.g. SDXL Base — 1024x1024'"
+              :placeholder="activeDialogModule === 'llm' ? 'e.g. Llama 3.2 — Short QA' : activeDialogModule === 'gaming' ? 'e.g. Fur Torus — 4K FSR1 67% (Vulkan)' : 'e.g. SDXL Base — 1024x1024'"
               required
             />
           </div>
           <AyuButton
-            v-if="creatingModuleType === 'llm'"
+            v-if="creatingModuleType === 'llm' || creatingModuleType === 'gaming'"
             type="button"
             size="md"
             variant="secondary"
             class="gbs-model-refresh-btn"
-            title="Automatic: name as Model - Prompt"
+            :title="creatingModuleType === 'gaming' ? 'Automatic: name from Scene, Resolution, Upscaler, and API' : 'Automatic: name as Model - Prompt'"
             aria-label="Automatic benchmark name"
             @click="autofillBenchmarkName"
           >
@@ -1342,6 +1639,92 @@ async function pingEndpoint() {
         </AyuCallout>
       </div>
 
+      <div v-else-if="activeDialogModule === 'gaming'" class="gbs-stack gbs-editor-body">
+        <div class="gbs-form-grid">
+          <AyuSelect
+            v-model="gamingForm.scene"
+            label="3D Raster Scene"
+            :options="RASTER_SCENES.map((s) => ({ value: s.value, label: s.label }))"
+          />
+          <AyuSelect
+            v-model="gamingForm.api"
+            label="Graphics API"
+            :options="GRAPHICS_APIS.map((a) => ({ value: a.value, label: a.label }))"
+          />
+          <AyuSelect
+            v-model="gamingForm.resolution"
+            label="Output Resolution"
+            :options="RASTER_RESOLUTIONS.map((r) => ({ value: r.value, label: r.label }))"
+          />
+          <AyuSelect
+            v-model="gamingForm.quality"
+            label="Quality Tier"
+            :options="RASTER_QUALITIES.map((q) => ({ value: q.value, label: q.label }))"
+          />
+          <AyuSelect
+            v-model="gamingForm.upscaler"
+            label="Spatial Upscaler"
+            :options="UPSCALER_MODES.map((u) => ({ value: u.value, label: u.label }))"
+          />
+          <AyuSelect
+            v-model="gamingForm.renderScalePct"
+            label="Render Scale"
+            :options="RENDER_SCALE_OPTIONS.map((o) => ({ value: o.value, label: o.label }))"
+          />
+          <AyuInput
+            v-if="gamingForm.upscaler === 'fsr1' || gamingForm.upscaler === 'cas'"
+            v-model="gamingForm.sharpness"
+            label="Sharpening (0.0 – 1.0)"
+            inputmode="numeric"
+            mono
+          />
+          <AyuSelect
+            v-model="gamingForm.msaa"
+            label="MSAA"
+            :options="MSAA_OPTIONS.map((m) => ({ value: m.value, label: m.label }))"
+          />
+          <AyuInput
+            v-model="gamingForm.durationS"
+            label="Measured Duration (s)"
+            inputmode="numeric"
+            mono
+          />
+          <AyuInput
+            v-model="gamingForm.warmupS"
+            label="Warmup (s)"
+            inputmode="numeric"
+            mono
+          />
+        </div>
+
+        <AyuCallout
+          tone="info"
+          :title="`${sceneLabel(gamingForm.scene)} · ${gamingPreviewRes.label}`"
+        >
+          <span>
+            {{ RASTER_SCENES.find((s) => s.value === gamingForm.scene)?.desc }}
+            — Render → Output: <code>{{ gamingPreviewRes.label }}</code>
+            ({{ Math.round(gamingPreviewRes.pixelRatio * 100) }}% pixel workload).
+          </span>
+        </AyuCallout>
+
+        <AyuCallout
+          v-if="gamingFormApiCheck.status === 'unavailable'"
+          tone="warning"
+          title="Graphics API Not Detected"
+        >
+          <span>
+            {{ gamingFormApiCheck.adapterLabel }}. Select <strong>Auto (Best Native)</strong> or an available backend detected on this machine.
+          </span>
+        </AyuCallout>
+
+        <div class="gbs-toggle-bar">
+          <AyuSwitch v-model="gamingForm.fullscreen" label="Borderless Fullscreen" />
+          <AyuSwitch v-model="gamingForm.vsync" label="VSync (Cap to Display Refresh)" />
+          <AyuSwitch v-model="gamingForm.showOverlay" label="Show Native FPS HUD" />
+        </div>
+      </div>
+
       <template #footer>
         <div class="gbs-dialog-footer">
           <div class="gbs-actions">
@@ -1590,5 +1973,49 @@ async function pingEndpoint() {
   display: flex;
   align-items: center;
   min-height: 36px;
+}
+
+.gbs-backend-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-3);
+}
+
+.gbs-backend-pill {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-control);
+  border: var(--border-width-thin) solid var(--border-default);
+  background-color: var(--bg-panel);
+}
+
+.gbs-backend-pill__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.gbs-backend-pill__meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.gbs-backend-pill__adapter {
+  font-family: var(--font-code);
+  font-size: var(--text-code-sm);
+  color: var(--text-strong);
+  word-break: break-word;
+}
+
+.gbs-toggle-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  padding-top: var(--space-1);
 }
 </style>

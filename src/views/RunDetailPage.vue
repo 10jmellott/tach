@@ -167,6 +167,25 @@ const cards = computed<Card[]>(() => {
     value: fmt(median(pv), 2),
     sub: statsSub(pv, 2, g.primaryMetricLabel),
   })
+  if (g.moduleType === 'gaming') {
+    const capLows = measuredDetails.value.flatMap((d) => d.gamingCaptures.map((c) => c.low1pctFps))
+    const low1Vals = capLows.length
+      ? capLows
+      : g.measured.map((r) => r.low1pctFps).filter((x): x is number => x != null)
+    if (low1Vals.length) {
+      const cap01Lows = measuredDetails.value.flatMap((d) => d.gamingCaptures.map((c) => c.low01pctFps))
+      const sub = statsSub(low1Vals, 1, 'FPS')
+      if (cap01Lows.length) {
+        sub.push({ k: '0.1% Low', v: `${fmt(median(cap01Lows), 1)} FPS` })
+      }
+      out.push({
+        label: '1% Low',
+        value: fmt(median(low1Vals), 1),
+        unit: 'FPS',
+        sub,
+      })
+    }
+  }
   const ev = g.measured.map((r) => r.efficiencyValue).filter((x): x is number => x != null)
   if (ev.length) {
     out.push({
@@ -236,26 +255,29 @@ const chartEndLabel = computed(() => {
 })
 
 // ---- Iteration table --------------------------------------------------------
-const iterCols: TableColumn[] = [
+const iterCols = computed<TableColumn[]>(() => [
   { key: 'iter', label: '#', mono: true },
   { key: 'started', label: 'Started (UTC)', mono: true },
   { key: 'duration', label: 'Duration', mono: true },
   { key: 'metric', label: 'Result', mono: true },
+  ...(props.group.moduleType === 'gaming' ? [{ key: 'low1pct', label: '1% Low', mono: true }] : []),
   { key: 'eff', label: 'Efficiency', mono: true },
   { key: 'energy', label: 'Energy', mono: true },
   { key: 'cost', label: 'Cost', mono: true },
   { key: 'status', label: 'Status' },
-]
+])
 const iterRows = computed(() =>
   details.value.map((d) => {
     const item = props.group.runs.find((r) => r.id === d.run.id)
     const e = runEnergyWh(d)
+    const low1 = d.gamingCaptures[0]?.low1pctFps ?? item?.low1pctFps ?? null
     return {
       id: d.run.id,
       iter: d.run.isWarmup ? `${d.run.iterationIndex} (warm-up)` : String(d.run.iterationIndex),
       started: d.run.startedAtUtc.slice(0, 19).replace('T', ' '),
       duration: durationOf(d),
       metric: item?.primaryMetricValue != null ? `${item.primaryMetricValue.toFixed(2)} ${item.primaryMetricLabel}` : '—',
+      low1pct: low1 != null ? `${low1.toFixed(1)} FPS` : '—',
       eff: item?.efficiencyValue != null ? `${item.efficiencyValue.toFixed(2)} ${item.efficiencyLabel}` : '—',
       energy: e != null ? `${e.toFixed(2)} Wh` : '—',
       cost: fmtCost(e != null ? (e / 1000) * rateNum.value : null),
@@ -327,6 +349,9 @@ const comfyTable = computed(() =>
 
 const gamingCols: TableColumn[] = [
   { key: 'iter', label: '#', mono: true },
+  { key: 'api', label: 'API', mono: true },
+  { key: 'resolution', label: 'Resolution', mono: true },
+  { key: 'upscaler', label: 'Upscaler', mono: true },
   { key: 'fps', label: 'Avg FPS', mono: true },
   { key: 'lows', label: '1% / 0.1% Low', mono: true },
   { key: 'ft', label: 'p95 / p99 ms', mono: true },
@@ -338,11 +363,18 @@ const gamingTable = computed(() =>
   gamingRows.value.map(({ iter, g }) => ({
     id: `${g.runId}-${g.id}`,
     iter,
+    api: g.api,
+    resolution:
+      g.renderResolution && g.renderResolution !== g.resolution
+        ? `${g.renderResolution} → ${g.resolution}`
+        : g.resolution,
+    upscaler: g.upscalerMode,
     fps: g.avgFps.toFixed(1),
     lows: `${g.low1pctFps.toFixed(1)} / ${g.low01pctFps.toFixed(1)}`,
     ft: `${g.p95Ms.toFixed(1)} / ${g.p99Ms.toFixed(1)}`,
     busy: `${g.gpuBusyPct.toFixed(1)}%`,
     hitches: g.stutterCount,
+    captureMode: g.captureMode,
     csv: g.rawCsvPath,
   }))
 )
@@ -386,6 +418,28 @@ const detailItems = computed<DataListItem[]>(() => {
   if (s) items.push({ label: 'Backend / Endpoint', value: `${s.backendTag} · ${s.endpointType}`, mono: true })
   const c = d.comfyuiSamples[0]
   if (c) items.push({ label: 'Workflow Hash', value: c.workflowHash, mono: true, copyable: true })
+  const gc = d.gamingCaptures[0]
+  if (gc) {
+    items.push({
+      label: 'Graphics API / Adapter',
+      value: `${gc.api}${gc.adapterName ? ` · ${gc.adapterName}` : ''}`,
+      mono: true,
+    })
+    const resLine =
+      gc.renderResolution && gc.renderResolution !== gc.resolution
+        ? `${gc.renderResolution} → ${gc.resolution}`
+        : gc.resolution
+    items.push({
+      label: 'Render / Upscaler / MSAA',
+      value: `${resLine} · ${gc.upscalerMode}${gc.msaaSamples ? ` · ${gc.msaaSamples}× MSAA` : ''}`,
+      mono: true,
+    })
+    items.push({
+      label: 'Capture Mode',
+      value: gc.captureMode === 'automated' ? 'Native Rust Renderer' : 'Imported PresentMon CSV',
+      mono: true,
+    })
+  }
   return items
 })
 </script>
@@ -526,7 +580,7 @@ const detailItems = computed<DataListItem[]>(() => {
                   v-if="value"
                   type="button"
                   class="preview-link"
-                  @click="openFilePreview(`PresentMon Capture — Iteration #${row.iter}`, String(value))"
+                  @click="openFilePreview(`${row.captureMode === 'automated' ? 'Frame Telemetry Capture' : 'PresentMon Capture'} — Iteration #${row.iter}`, String(value))"
                 >
                   <span>Preview</span>
                   <svg class="preview-link__icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

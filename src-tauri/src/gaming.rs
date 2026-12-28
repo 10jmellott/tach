@@ -105,6 +105,15 @@ pub fn import_gaming_capture(
     artifacts_dir: &Path,
     req: ImportGamingRequest,
 ) -> Result<GamingCapture, String> {
+    let preset = db.get_preset(&req.preset_id)?;
+    if let Ok(cfg) = serde_json::from_str::<serde_json::Value>(&preset.config_json) {
+        if crate::native_bench::NativeBenchConfig::is_native_preset_json(&cfg) {
+            return Err(
+                "Cannot import an external PresentMon CSV into a native raster benchmark preset; select or create an import-only preset instead."
+                    .to_string(),
+            );
+        }
+    }
     let parsed = parse_presentmon_csv(&req.csv_content, req.avg_power_w)?;
     let run_id = Uuid::new_v4().to_string();
     let run_dir = artifacts_dir.join(&run_id);
@@ -154,6 +163,11 @@ pub fn import_gaming_capture(
         avg_power_w: parsed.summary.avg_power_w,
         fps_per_watt: parsed.summary.fps_per_watt,
         raw_csv_path: csv_path.to_string_lossy().to_string(),
+        scene_id: None,
+        adapter_name: None,
+        render_resolution: None,
+        msaa_samples: None,
+        vsync_enabled: None,
     };
     db.insert_gaming_capture(&capture)
 }
@@ -178,5 +192,76 @@ PathOfExile2.exe,Hardware Composed: Independent Flip,0,35.50,33.33,12.10,14.00
         assert!(parsed.present_modes.contains(&"Hardware Composed: Independent Flip".to_string()));
         assert!(parsed.summary.gpu_busy_pct > 70.0 && parsed.summary.gpu_busy_pct < 95.0);
         assert!(parsed.summary.fps_per_watt > 0.1);
+    }
+
+    #[test]
+    fn rejects_presentmon_import_into_native_preset_and_allows_import_only() {
+        let db = Database::open_in_memory().unwrap();
+        let profile = db
+            .create_profile(crate::models::CreateProfileInput {
+                label: "Import Test Rig".into(),
+                gpu_vendor: "AMD".into(),
+                gpu_name: "RX 6950 XT".into(),
+                vram_mb: 16384,
+                driver_version: "25.1".into(),
+                vbios: None,
+                cpu_name: "Ryzen 7 9800X3D".into(),
+                ram_gb: 32,
+                rebar_enabled: true,
+                hags_enabled: true,
+                monitor_config_json: "{}".into(),
+                ambient_temp_c: Some(22.0),
+                notes: None,
+                gpu_catalog_id: None,
+                gpu_architecture: None,
+                gpu_memory_type: None,
+                gpu_memory_bus_bit: None,
+                gpu_memory_bandwidth_gbps: None,
+                gpu_pcie_interface: None,
+                gpu_tdp_w: None,
+                gpu_fp8_native: false,
+                cpu_catalog_id: None,
+                cpu_vendor: None,
+                cpu_architecture: None,
+                cpu_socket: None,
+                cpu_cores: None,
+                cpu_threads: None,
+                chipset_id: None,
+                chipset_name: None,
+                motherboard_model: None,
+                bios_version: None,
+                ram_catalog_id: None,
+                ram_type: None,
+                ram_speed_mts: None,
+                ram_timings: None,
+                ram_channels: None,
+                ram_ecc: false,
+                storage_spec: None,
+                psu_spec: None,
+                os_version: None,
+                power_plan: None,
+                chassis_cooling: None,
+            })
+            .unwrap();
+        let dir = std::env::temp_dir().join(format!("tach-import-test-{}", Uuid::new_v4()));
+        let make_req = |preset_id: &str| ImportGamingRequest {
+            profile_id: profile.id.clone(),
+            preset_id: preset_id.into(),
+            game_title: "External Game".into(),
+            api: "DirectX 12".into(),
+            resolution: "2560x1440".into(),
+            preset_label: "High".into(),
+            upscaler_mode: "Native (100%)".into(),
+            rt_enabled: false,
+            avg_power_w: 250.0,
+            csv_content: "MsBetweenPresents\n12.5\n12.8\n12.2\n".into(),
+        };
+
+        let err = import_gaming_capture(&db, &dir, make_req("RASTER-FUR-1440P-VK")).unwrap_err();
+        assert!(err.contains("import-only"));
+
+        let ok = import_gaming_capture(&db, &dir, make_req("IMPORT-GAME-CSV")).unwrap();
+        assert_eq!(ok.capture_mode, "imported");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

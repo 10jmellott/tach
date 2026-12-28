@@ -334,6 +334,16 @@ pub struct GamingCapture {
     pub avg_power_w: f64,
     pub fps_per_watt: f64,
     pub raw_csv_path: String,
+    #[serde(default)]
+    pub scene_id: Option<String>,
+    #[serde(default)]
+    pub adapter_name: Option<String>,
+    #[serde(default)]
+    pub render_resolution: Option<String>,
+    #[serde(default)]
+    pub msaa_samples: Option<i64>,
+    #[serde(default)]
+    pub vsync_enabled: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -417,6 +427,10 @@ pub struct OrchestratorState {
     pub total_steps: u32,
     pub latest_ttft_ms: Option<f64>,
     pub latest_decode_tps: Option<f64>,
+    #[serde(default)]
+    pub latest_fps: Option<f64>,
+    #[serde(default)]
+    pub latest_frame_time_ms: Option<f64>,
     pub updated_at_utc: String,
 }
 
@@ -436,6 +450,8 @@ impl Default for OrchestratorState {
             total_steps: 0,
             latest_ttft_ms: None,
             latest_decode_tps: None,
+            latest_fps: None,
+            latest_frame_time_ms: None,
             updated_at_utc: chrono::Utc::now().to_rfc3339(),
         }
     }
@@ -542,6 +558,10 @@ pub struct PresetComparisonRow {
     pub higher_is_better: bool,
     pub baseline_median: f64,
     pub challenger_median: f64,
+    #[serde(default)]
+    pub baseline_low_1pct_fps: Option<f64>,
+    #[serde(default)]
+    pub challenger_low_1pct_fps: Option<f64>,
     pub abs_delta: f64,
     pub pct_delta: f64,
     pub speedup: f64,
@@ -586,6 +606,8 @@ pub struct RunListItem {
     pub ended_at_utc: Option<String>,
     pub primary_metric_label: String,
     pub primary_metric_value: Option<f64>,
+    #[serde(default)]
+    pub low_1pct_fps: Option<f64>,
     pub efficiency_label: String,
     pub efficiency_value: Option<f64>,
     pub cv_pct: Option<f64>,

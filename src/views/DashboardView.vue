@@ -223,7 +223,12 @@ const scoreboardRows = computed(() =>
     id: r.presetId,
     presetId: r.presetId,
     module: r.moduleType === 'comfyui' ? 'IMG' : r.moduleType.toUpperCase(),
-    result: r.primaryMetricValue != null ? `${r.primaryMetricValue.toFixed(1)} ${r.primaryMetricLabel}` : '—',
+    result:
+      r.primaryMetricValue != null
+        ? r.moduleType === 'gaming' && r.low1pctFps != null
+          ? `${r.primaryMetricValue.toFixed(1)} ${r.primaryMetricLabel} · 1% low ${r.low1pctFps.toFixed(1)}`
+          : `${r.primaryMetricValue.toFixed(1)} ${r.primaryMetricLabel}`
+        : '—',
     efficiency: r.efficiencyValue != null ? `${r.efficiencyValue.toFixed(2)} ${r.efficiencyLabel}` : '—',
     cv: r.cvPct != null ? `${r.cvPct.toFixed(1)}%` : '—',
     unstable: r.cvPct != null && r.cvPct > 5,
