@@ -1204,6 +1204,9 @@ describe('Tach UI & Design System Contracts', () => {
     autoBtn!.click()
     await flushPromises()
 
+    const store = useBenchStore()
+    const existingIds = new Set(store.presets.map((p) => p.id))
+
     const createBtn = Array.from(document.body.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Create Benchmark')
     )
@@ -1211,8 +1214,9 @@ describe('Tach UI & Design System Contracts', () => {
     createBtn!.click()
     await flushPromises()
 
-    const store = useBenchStore()
-    const created = store.presets.find((p) => p.moduleType === 'gaming' && p.presetName.includes('Fur Torus — 1440p'))
+    const created = store.presets.find(
+      (p) => !existingIds.has(p.id) && p.moduleType === 'gaming' && p.presetName.includes('Fur Torus — 1440p')
+    )
     expect(created).toBeTruthy()
 
     // Navigate to Run view and confirm native raster benchmarks are selectable
